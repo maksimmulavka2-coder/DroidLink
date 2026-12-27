@@ -1,8 +1,11 @@
 package com.droidlink.app
 
 import android.os.Bundle
+import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,6 +18,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -45,9 +51,12 @@ class MainActivity : ComponentActivity() {
     private var serverUrl by mutableStateOf<String?>(null)
     private var connectionStatus by mutableStateOf("Не подключено")
     private var transferMessage by mutableStateOf("Нажми кнопку, чтобы запустить Wi-Fi-подключение.")
+    private val receivedFiles = mutableStateListOf<File>()
+    private var selectedPhoto by mutableStateOf<File?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        refreshReceivedFiles()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Cyan, background = Navy, surface = Panel,
@@ -57,6 +66,10 @@ class MainActivity : ComponentActivity() {
                     serverUrl = serverUrl,
                     connectionStatus = connectionStatus,
                     transferMessage = transferMessage,
+                    receivedFiles = receivedFiles,
+                    selectedPhoto = selectedPhoto,
+                    onOpenPhoto = { selectedPhoto = it },
+                    onClosePhoto = { selectedPhoto = null },
                     onStart = { startWifiConnection() },
                     onStop = { stopWifiConnection() }
                 )
@@ -67,7 +80,10 @@ class MainActivity : ComponentActivity() {
     private fun startWifiConnection() {
         if (transferServer != null) return
         val server = LocalTransferServer(filesDir) { message ->
-            runOnUiThread { transferMessage = message }
+            runOnUiThread {
+                transferMessage = message
+                if (message.startsWith("Получен файл:")) refreshReceivedFiles()
+            }
         }
         try {
             server.start()
@@ -89,6 +105,12 @@ class MainActivity : ComponentActivity() {
             connectionStatus = "Ошибка запуска"
             transferMessage = e.localizedMessage ?: "Не удалось запустить Wi-Fi-сервер."
         }
+    }
+
+    private fun refreshReceivedFiles() {
+        val dir = File(filesDir, "received")
+        receivedFiles.clear()
+        receivedFiles.addAll(dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList())
     }
 
     private fun stopWifiConnection() {
@@ -132,6 +154,10 @@ private fun DroidLinkHome(
     serverUrl: String?,
     connectionStatus: String,
     transferMessage: String,
+    receivedFiles: List<File>,
+    selectedPhoto: File?,
+    onOpenPhoto: (File) -> Unit,
+    onClosePhoto: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
@@ -192,6 +218,7 @@ private fun DroidLinkHome(
 
             Text("ВОЗМОЖНОСТИ", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             FeatureCard(Icons.Filled.Folder, "Передача файлов", "Приём фото, видео и документов с iPhone по Wi-Fi")
+            ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto)
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.ScreenShare, contentDescription = null, tint = Cyan)
@@ -217,8 +244,61 @@ private fun DroidLinkHome(
                     confirmButton = { TextButton(onClick = { showMirrorInfo = false }) { Text("Понятно") } }
                 )
             }
-            Text("DroidLink 0.2.0 • Wi-Fi transfer preview", color = Muted, fontSize = 11.sp,
+            if (selectedPhoto != null) FullScreenPhoto(file = selectedPhoto, onClose = onClosePhoto)
+            Text("DroidLink 0.3.0 • Wi-Fi + Photo Gallery", color = Muted, fontSize = 11.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        }
+    }
+}
+
+
+@Composable
+private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit) {
+    val photos = files.filter { it.extension.lowercase() in listOf("jpg","jpeg","png","webp","gif","bmp") }
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Cyan)
+                Text("Галерея DroidLink", modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Text("${photos.size} фото", color = Muted, fontSize = 12.sp)
+            }
+            if (photos.isEmpty()) {
+                Text("Полученные фотографии появятся здесь. Нажми на фото, чтобы открыть его во весь экран.", color = Muted, fontSize = 12.sp)
+            } else {
+                photos.take(12).forEach { file ->
+                    Row(Modifier.fillMaxWidth().clickable { onOpenPhoto(file) }.padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Image, contentDescription = null, tint = Cyan)
+                        Text(file.name, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, fontSize = 13.sp)
+                        Text("Открыть", color = Cyan, fontSize = 12.sp)
+                    }
+                }
+                Text("Нажми на фотографию для полноэкранного просмотра.", color = Muted, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenPhoto(file: File, onClose: () -> Unit) {
+    val bitmap = remember(file.absolutePath, file.lastModified()) {
+        try { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() } catch (_: Exception) { null }
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if (bitmap != null) {
+                Image(bitmap = bitmap, contentDescription = file.name, modifier = Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+            } else {
+                Text("Не удалось открыть изображение", color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
+            IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).padding(14.dp)
+                .background(Color(0x99000000), CircleShape)) {
+                Icon(Icons.Filled.Close, contentDescription = "Закрыть", tint = Color.White)
+            }
+            Text(file.name, color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(18.dp))
         }
     }
 }
