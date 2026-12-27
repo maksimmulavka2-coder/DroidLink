@@ -93,6 +93,10 @@ class MainActivity : ComponentActivity() {
     private val pickMusic = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) playSelectedMusic(uri)
     }
+    private val requestAudioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) attachMusicVisualizer(pendingVisualizerSession)
+        else musicStatus = "Музыка играет; для эквалайзера нужно разрешение на запись звука"
+    }
     private val pickFileForBluetooth = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) shareFileOverBluetooth(uri)
     }
@@ -271,7 +275,7 @@ class MainActivity : ComponentActivity() {
         releaseMusicVisualizer()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingVisualizerSession = sessionId
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 734)
+            requestAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
             musicStatus = "Разреши доступ к микрофону для живого эквалайзера"
             return
         }
@@ -344,15 +348,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } catch (e: Exception) { musicStatus = "Ошибка синхронизации: ${e.localizedMessage}" }
-        }
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 734 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            attachMusicVisualizer(pendingVisualizerSession)
-        } else if (requestCode == 734) {
-            musicStatus = "Музыка играет; для эквалайзера нужно разрешение на запись звука"
         }
     }
 
