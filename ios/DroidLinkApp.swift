@@ -620,6 +620,12 @@ extension Data {
         guard count >= 4 else { return nil }
         return (Int32(self[0]) << 24) | (Int32(self[1]) << 16) | (Int32(self[2]) << 8) | Int32(self[3])
     }
+    func readInt64BE() -> Int64? {
+        guard count >= 8 else { return nil }
+        var value: UInt64 = 0
+        for byte in self.prefix(8) { value = (value << 8) | UInt64(byte) }
+        return Int64(bitPattern: value)
+    }
 }
 
 struct PhotoPicker: UIViewControllerRepresentable {
