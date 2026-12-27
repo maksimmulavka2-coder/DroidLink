@@ -373,7 +373,7 @@ private class LocalTransferServer(private val appFilesDir: File, private val onM
                     Thread { handleClient(client) }.apply { isDaemon = true }.start()
                 }
             } catch (e: Exception) {
-                if (running.get()) onMessage("Ошибка TCP-сервера: \${e.localizedMessage}")
+                if (running.get()) onMessage("Ошибка TCP-сервера: ${e.localizedMessage}")
             } finally {
                 running.set(false)
                 try { server.close() } catch (_: Exception) {}
@@ -411,13 +411,13 @@ private class LocalTransferServer(private val appFilesDir: File, private val onM
                             remaining -= amount
                         }
                     }
-                    onMessage("Получен файл: \${outFile.name}")
+                    onMessage("Получен файл: ${outFile.name}")
                 }
                 output.writeInt(0x4F4B4159)
                 output.flush()
                 onMessage("Передача завершена успешно.")
             } catch (e: Exception) {
-                onMessage("Ошибка передачи: \${e.localizedMessage ?: "неизвестная ошибка"}")
+                onMessage("Ошибка передачи: ${e.localizedMessage ?: "неизвестная ошибка"}")
             }
         }
     }
