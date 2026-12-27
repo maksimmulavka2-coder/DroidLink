@@ -221,7 +221,7 @@ struct ContentView: View {
                 do {
                     let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
                     let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-                    guard size > 0 && size <= 100 * 1024 * 1024 else {
+                    guard size > 0 && size <= Int64(100 * 1024 * 1024) else {
                         status = "Видео должно быть меньше 100 МБ."
                         return
                     }
