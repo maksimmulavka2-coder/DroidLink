@@ -55,6 +55,7 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
 
 private val Navy = Color(0xFF08111F)
 private val Panel = Color(0x991A2B40)
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        loadChatHistory()
         refreshReceivedFiles()
         handleIncomingShare(intent)
         setContent {
@@ -214,7 +216,7 @@ class MainActivity : ComponentActivity() {
                     transferMessage = message
                     if (message.startsWith("Получен файл:")) refreshReceivedFiles()
                 } },
-                onChat = { message -> runOnUiThread { chatMessages.add("iPhone: $message") } }
+                onChat = { message -> runOnUiThread { appendChatMessage("iPhone: $message") } }
             )
             // Bind the port BEFORE showing a ready state. Previously the UI displayed
             // an address while the background thread might still be failing to bind.
@@ -260,8 +262,28 @@ class MainActivity : ComponentActivity() {
         if (message.isEmpty()) return
         if (!serverActive) { transferMessage = "Сначала включи обнаружение устройств."; return }
         transferServer?.queueOutgoingMessage(message)
-        chatMessages.add("Vivo: $message")
+        appendChatMessage("Vivo: $message")
         chatDraft = ""
+    }
+
+    private fun loadChatHistory() {
+        chatMessages.clear()
+        try {
+            val saved = getSharedPreferences("droidlink_chat", MODE_PRIVATE).getString("messages", "[]") ?: "[]"
+            val array = JSONArray(saved)
+            for (index in 0 until array.length()) chatMessages.add(array.optString(index))
+        } catch (_: Exception) {
+            chatMessages.clear()
+        }
+    }
+
+    private fun appendChatMessage(message: String) {
+        chatMessages.add(message)
+        while (chatMessages.size > 500) chatMessages.removeAt(0)
+        val array = JSONArray()
+        chatMessages.forEach { array.put(it) }
+        getSharedPreferences("droidlink_chat", MODE_PRIVATE).edit()
+            .putString("messages", array.toString()).apply()
     }
 
     private fun refreshReceivedFiles() {
