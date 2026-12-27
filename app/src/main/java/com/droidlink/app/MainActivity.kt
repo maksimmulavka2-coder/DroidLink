@@ -336,7 +336,7 @@ private fun DroidLinkHome(
                     Text("ANDROID  ↔  IPHONE", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("0.7.0", color = Muted, fontSize = 11.sp)
+                Text("0.8.0", color = Muted, fontSize = 11.sp)
             }
 
             Card(modifier = Modifier.fillMaxWidth().shadow(22.dp, RoundedCornerShape(24.dp)).border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.42f), Cyan.copy(alpha = 0.18f), Color.White.copy(alpha = 0.06f))), RoundedCornerShape(24.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
