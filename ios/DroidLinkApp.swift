@@ -239,7 +239,7 @@ extension Data {
     }
     func readInt32BE() -> Int32? {
         guard count >= 4 else { return nil }
-        return self.withUnsafeBytes { $0.loadUnaligned(as: Int32.self).bigEndian }
+        return (Int32(self[0]) << 24) | (Int32(self[1]) << 16) | (Int32(self[2]) << 8) | Int32(self[3])
     }
 }
 
