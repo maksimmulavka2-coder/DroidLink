@@ -189,9 +189,11 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            loadChatHistory()
             startDiscovery()
             pollTask = Task { await pollLoop() }
         }
+        .onChange(of: chatMessages) { _ in saveChatHistory() }
         .onDisappear {
             browser?.cancel()
             browser = nil
@@ -220,6 +222,19 @@ struct ContentView: View {
             }
         }
         .onDisappear { scopedMusicURL?.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    private func loadChatHistory() {
+        guard let data = UserDefaults.standard.data(forKey: "droidlink.chat.history"),
+              let saved = try? JSONDecoder().decode([String].self, from: data) else { return }
+        chatMessages = Array(saved.suffix(500))
+    }
+
+    private func saveChatHistory() {
+        let saved = Array(chatMessages.suffix(500))
+        if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: "droidlink.chat.history")
         }
     }
 
