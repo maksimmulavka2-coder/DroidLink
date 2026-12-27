@@ -1,6 +1,8 @@
 package com.droidlink.app
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -87,6 +89,7 @@ class MainActivity : ComponentActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var musicVisualizer: Visualizer? = null
     private var musicLevel by mutableStateOf(0f)
+    private var pendingVisualizerSession = 0
     private val pickMusic = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) playSelectedMusic(uri)
     }
@@ -266,6 +269,12 @@ class MainActivity : ComponentActivity() {
 
     private fun attachMusicVisualizer(sessionId: Int) {
         releaseMusicVisualizer()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVisualizerSession = sessionId
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 734)
+            musicStatus = "Разреши доступ к микрофону для живого эквалайзера"
+            return
+        }
         try {
             musicVisualizer = Visualizer(sessionId).apply {
                 captureSize = Visualizer.getCaptureSizeRange()[1]
@@ -329,6 +338,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } catch (e: Exception) { musicStatus = "Ошибка синхронизации: ${e.localizedMessage}" }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 734 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            attachMusicVisualizer(pendingVisualizerSession)
+        } else if (requestCode == 734) {
+            musicStatus = "Музыка играет; для эквалайзера нужно разрешение на запись звука"
         }
     }
 
