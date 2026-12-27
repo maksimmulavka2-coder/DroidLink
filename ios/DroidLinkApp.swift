@@ -105,14 +105,21 @@ struct PhotoPicker: UIViewControllerRepresentable {
         let onPicked: ([(String, Data)]) -> Void
         init(onPicked: @escaping ([(String, Data)]) -> Void) { self.onPicked = onPicked }
 
+        private func loadImageData(from provider: NSItemProvider) async -> Data? {
+            await withCheckedContinuation { continuation in
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    continuation.resume(returning: data)
+                }
+            }
+        }
+
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true)
             Task {
                 var items: [(String, Data)] = []
                 for (index, result) in results.enumerated() {
-                    if let data = try? await result.itemProvider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) {
-                        let ext = result.itemProvider.suggestedName?.components(separatedBy: ".").last ?? "jpg"
-                        let name = result.itemProvider.suggestedName ?? "DroidLink-Photo-\(index + 1).\(ext)"
+                    if let data = await loadImageData(from: result.itemProvider) {
+                        let name = result.itemProvider.suggestedName ?? "DroidLink-Photo-\(index + 1).jpg"
                         items.append((name, data))
                     }
                 }
