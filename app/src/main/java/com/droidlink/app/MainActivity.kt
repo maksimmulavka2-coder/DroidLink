@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     transferMessage = transferMessage,
                     receivedFiles = receivedFiles,
                     selectedPhoto = selectedPhoto,
+                    selectedVideo = selectedVideo,
                     chatMessages = chatMessages,
                     chatDraft = chatDraft,
                     onChatDraftChange = { chatDraft = it },
@@ -500,6 +501,7 @@ private fun DroidLinkHome(
     transferMessage: String,
     receivedFiles: List<File>,
     selectedPhoto: File?,
+    selectedVideo: File?,
     chatMessages: List<String>,
     chatDraft: String,
     onChatDraftChange: (String) -> Unit,
@@ -516,7 +518,8 @@ private fun DroidLinkHome(
     musicTitle: String,
     musicPlaying: Boolean,
     onPickMusic: () -> Unit,
-    onToggleMusic: () -> Unit
+    onToggleMusic: () -> Unit,
+    musicLevel: Float
 ) {
     var showMirrorInfo by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
