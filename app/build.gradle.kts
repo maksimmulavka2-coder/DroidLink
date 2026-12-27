@@ -4,14 +4,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 android {
-    namespace = "com.droidlink.app"
+    namespace = "com.orchardbridge.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.droidlink.app"
+        applicationId = "com.orchardbridge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.1.0"
+        versionCode = 1
+        versionName = "0.1.0"
     }
     buildFeatures { compose = true }
     compileOptions {

@@ -1,8 +1,8 @@
-name: Android APK
+name: Orchard Bridge Android APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "iphone7-linux-host", "main" ]
   workflow_dispatch:
 
 jobs:
@@ -33,7 +33,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - name: Build installable APK (version 1.1.0)
+      - name: Build APK
         run: gradle assembleDebug
       - name: Verify APK
         run: |
@@ -42,6 +42,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DroidLink-Android-1.1.0-APK
+          name: Orchard-Bridge-0.1.0-Android-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
