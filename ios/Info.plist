@@ -9,7 +9,8 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSRequiresIPhoneOS</key><true/>
-    <key>NSLocalNetworkUsageDescription</key><string>DroidLink ищет и подключается к вашему Android-устройству в локальной Wi-Fi сети.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>DroidLink автоматически находит устройства в локальной Wi-Fi сети и передаёт файлы напрямую.</string>
+    <key>NSBonjourServices</key><array><string>_droidlink._tcp</string></array>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>UILaunchScreen</key><dict/>
