@@ -202,6 +202,40 @@ struct ContentView: View {
                 Task { await send(images: images) }
             }
         }
+        .fileImporter(isPresented: $musicPickerPresented, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                scopedMusicURL?.stopAccessingSecurityScopedResource()
+                _ = url.startAccessingSecurityScopedResource()
+                scopedMusicURL = url
+                musicPlayer?.pause()
+                musicPlayer = AVPlayer(url: url)
+                musicTitle = url.lastPathComponent
+                musicPlayer?.play()
+                musicPlaying = true
+                musicStatus = "Воспроизведение"
+            case .failure(let error):
+                musicStatus = "Не удалось открыть трек: " + error.localizedDescription
+            }
+        }
+        .onDisappear { scopedMusicURL?.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    private func toggleMusicPlayback() {
+        guard let player = musicPlayer else {
+            musicStatus = "Сначала выбери аудиофайл"
+            return
+        }
+        if musicPlaying {
+            player.pause()
+            musicPlaying = false
+            musicStatus = "Пауза"
+        } else {
+            player.play()
+            musicPlaying = true
+            musicStatus = "Воспроизведение"
         }
     }
 
