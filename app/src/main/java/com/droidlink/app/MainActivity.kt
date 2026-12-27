@@ -1,6 +1,9 @@
 package com.droidlink.app
 
 import android.os.Bundle
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -79,31 +82,31 @@ class MainActivity : ComponentActivity() {
 
     private fun startWifiConnection() {
         if (transferServer != null) return
-        val server = LocalTransferServer(filesDir) { message ->
-            runOnUiThread {
-                transferMessage = message
-                if (message.startsWith("Получен файл:")) refreshReceivedFiles()
-            }
-        }
         try {
-            server.start()
-            transferServer = server
-            val ip = findLocalIpv4()
+            val ip = findWifiIpv4()
             if (ip == null) {
-                server.stop()
-                transferServer = null
-                connectionStatus = "Нет Wi-Fi"
-                transferMessage = "Подключи Vivo и iPhone к одной Wi-Fi сети и попробуй снова."
+                connectionStatus = "Нет активного Wi-Fi"
+                transferMessage = "Подключи Vivo к Wi-Fi и повтори попытку."
                 return
             }
+            val server = LocalTransferServer(filesDir) { message ->
+                runOnUiThread {
+                    transferMessage = message
+                    if (message.startsWith("Получен файл:")) refreshReceivedFiles()
+                }
+            }
+            // Bind the port BEFORE showing a ready state. Previously the UI displayed
+            // an address while the background thread might still be failing to bind.
+            server.start()
+            transferServer = server
             serverUrl = "http://$ip:8765"
-            connectionStatus = "Ожидание iPhone"
-            transferMessage = "Открой этот адрес в Safari на iPhone, чтобы передавать файлы."
+            connectionStatus = "Сервер запущен"
+            transferMessage = "Открой DroidLink на iPhone и подключись к этому Vivo."
         } catch (e: Exception) {
             transferServer = null
             serverUrl = null
-            connectionStatus = "Ошибка запуска"
-            transferMessage = e.localizedMessage ?: "Не удалось запустить Wi-Fi-сервер."
+            connectionStatus = "Ошибка запуска сервера"
+            transferMessage = e.localizedMessage ?: "Не удалось открыть порт 8765."
         }
     }
 
@@ -121,24 +124,17 @@ class MainActivity : ComponentActivity() {
         transferMessage = "Wi-Fi-подключение остановлено."
     }
 
-    private fun findLocalIpv4(): String? {
+    private fun findWifiIpv4(): String? {
         return try {
-            val interfaces = NetworkInterface.getNetworkInterfaces()
-            while (interfaces.hasMoreElements()) {
-                val network = interfaces.nextElement()
-                if (!network.isUp || network.isLoopback) continue
-                val addresses = network.inetAddresses
-                while (addresses.hasMoreElements()) {
-                    val address = addresses.nextElement()
-                    if (address is Inet4Address && !address.isLoopbackAddress && !address.isLinkLocalAddress) {
-                        val value = address.hostAddress ?: continue
-                        if (value.startsWith("192.168.") || value.startsWith("10.") || value.startsWith("172.")) {
-                            return value
-                        }
-                    }
-                }
-            }
-            null
+            val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = manager.activeNetwork ?: return null
+            val capabilities = manager.getNetworkCapabilities(network) ?: return null
+            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
+            val properties = manager.getLinkProperties(network) ?: return null
+            properties.linkAddresses
+                .mapNotNull { it.address as? Inet4Address }
+                .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                ?.hostAddress
         } catch (_: Exception) { null }
     }
 
@@ -179,7 +175,7 @@ private fun DroidLinkHome(
                     Text("ANDROID  ↔  IPHONE", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("0.2.0", color = Muted, fontSize = 11.sp)
+                Text("0.4.0", color = Muted, fontSize = 11.sp)
             }
 
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
@@ -208,7 +204,7 @@ private fun DroidLinkHome(
                     Text(transferMessage, color = Muted, fontSize = 12.sp)
                     if (serverUrl != null) {
                         HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-                        Text("Адрес для Safari на iPhone", color = Muted, fontSize = 12.sp)
+                        Text("Адрес Vivo в локальной сети", color = Muted, fontSize = 12.sp)
                         Text(serverUrl, color = Cyan, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Text("1. Подключи оба устройства к одной Wi-Fi сети.\n2. Открой адрес выше в Safari на iPhone.\n3. Выбери фото или видео и нажми «Отправить».",
                             color = Color.White, fontSize = 13.sp, lineHeight = 20.sp)
@@ -338,22 +334,29 @@ private class LocalTransferServer(
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
+        // Bind synchronously so the app never reports "connected" before port 8765
+        // is actually listening.
+        val server = try {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 8765))
+            }
+        } catch (e: Exception) {
+            running.set(false)
+            throw e
+        }
+        socket = server
         Thread {
             try {
-                val server = ServerSocket()
-                socket = server
-                server.reuseAddress = true
-                server.bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 8765))
-                onMessage("Wi-Fi-сервер запущен. Открой адрес в Safari на iPhone.")
                 while (running.get()) {
                     val client = server.accept()
-                    Thread { handleClient(client) }.start()
+                    Thread { handleClient(client) }.apply { isDaemon = true }.start()
                 }
             } catch (e: Exception) {
                 if (running.get()) onMessage("Ошибка Wi-Fi-сервера: ${e.localizedMessage}")
             } finally {
                 running.set(false)
-                try { socket?.close() } catch (_: Exception) {}
+                try { server.close() } catch (_: Exception) {}
                 socket = null
             }
         }.apply { name = "DroidLink-HTTP"; isDaemon = true }.start()
