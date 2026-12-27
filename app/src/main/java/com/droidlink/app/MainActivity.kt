@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private var serverActive by mutableStateOf(false)
     private var nsdManager: NsdManager? = null
     private var nsdListener: NsdManager.RegistrationListener? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var connectionStatus by mutableStateOf("Не подключено")
     private var transferMessage by mutableStateOf("Нажми кнопку, чтобы запустить Wi-Fi-подключение.")
     private val receivedFiles = mutableStateListOf<File>()
@@ -160,6 +162,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun advertiseOnWifi() {
+        // Keep Wi-Fi multicast available while Android advertises the Bonjour/mDNS service.
+        // Without this lock some devices/APs fail to make the service discoverable to iOS.
+        val wifiManager = getSystemService(Context.WIFI_SERVICE) as WifiManager
+        multicastLock = wifiManager.createMulticastLock("DroidLink-mDNS").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
         val manager = getSystemService(Context.NSD_SERVICE) as NsdManager
         nsdManager = manager
         val info = NsdServiceInfo().apply {
@@ -185,6 +194,8 @@ class MainActivity : ComponentActivity() {
         try { nsdListener?.let { nsdManager?.unregisterService(it) } } catch (_: Exception) {}
         nsdListener = null
         nsdManager = null
+        try { multicastLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        multicastLock = null
     }
 
     override fun onDestroy() {
@@ -229,7 +240,7 @@ private fun DroidLinkHome(
                     Text("ANDROID  ↔  IPHONE", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("0.5.0", color = Muted, fontSize = 11.sp)
+                Text("0.7.0", color = Muted, fontSize = 11.sp)
             }
 
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
@@ -295,7 +306,7 @@ private fun DroidLinkHome(
                 )
             }
             if (selectedPhoto != null) FullScreenPhoto(file = selectedPhoto, onClose = onClosePhoto)
-            Text("DroidLink 0.5.0 • Native Wi-Fi", color = Muted, fontSize = 11.sp,
+            Text("DroidLink 0.7.0 • Native Wi-Fi", color = Muted, fontSize = 11.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
