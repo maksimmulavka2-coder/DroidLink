@@ -20,11 +20,16 @@ jobs:
         run: cd ios && xcodegen generate --spec project.yml
       - name: Build unsigned iOS app
         run: |
-          xcodebuild -project DroidLink.xcodeproj             -scheme DroidLink             -sdk iphoneos             -configuration Release             -derivedDataPath build/ios             CODE_SIGNING_ALLOWED=NO
+          xcodebuild -project ios/DroidLink.xcodeproj \
+            -scheme DroidLink \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath ios/build/ios \
+            CODE_SIGNING_ALLOWED=NO
       - name: Package IPA
         run: |
           mkdir -p Payload
-          cp -R build/ios/Build/Products/Release-iphoneos/DroidLink.app Payload/
+          cp -R ios/build/ios/Build/Products/Release-iphoneos/DroidLink.app Payload/
           /usr/bin/zip -r DroidLink.ipa Payload
           test -s DroidLink.ipa
       - name: Upload IPA
