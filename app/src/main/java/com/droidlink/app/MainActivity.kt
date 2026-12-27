@@ -709,7 +709,6 @@ private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit, onOp
 }
 
 @Composable
-@Composable
 private fun FullScreenVideo(file: File, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -737,6 +736,7 @@ private fun FullScreenVideo(file: File, onClose: () -> Unit) {
     }
 }
 
+@Composable
 private fun MusicPanel(title: String, status: String, playing: Boolean, onPick: () -> Unit,
                        onToggle: () -> Unit, musicLevel: Float, modifier: Modifier = Modifier) {
     Card(modifier = modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel),
