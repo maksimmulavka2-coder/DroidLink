@@ -38,6 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.VideoView
+import android.widget.MediaController
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private val chatMessages = mutableStateListOf<String>()
     private var chatDraft by mutableStateOf("")
     private var selectedPhoto by mutableStateOf<File?>(null)
+    private var selectedVideo by mutableStateOf<File?>(null)
     private var bluetoothStatus by mutableStateOf("Передача через системное меню Android")
     private var musicStatus by mutableStateOf("Выбери аудиофайл на устройстве")
     private var musicTitle by mutableStateOf("Музыка не выбрана")
@@ -109,6 +113,8 @@ class MainActivity : ComponentActivity() {
                     onSendChat = { sendChatMessage() },
                     onOpenPhoto = { selectedPhoto = it },
                     onClosePhoto = { selectedPhoto = null },
+                    onOpenVideo = { selectedVideo = it },
+                    onCloseVideo = { selectedVideo = null },
                     onStart = { startWifiConnection() },
                     onStop = { stopWifiConnection() },
                     bluetoothStatus = bluetoothStatus,
@@ -392,6 +398,8 @@ private fun DroidLinkHome(
     onSendChat: () -> Unit,
     onOpenPhoto: (File) -> Unit,
     onClosePhoto: () -> Unit,
+    onOpenVideo: (File) -> Unit,
+    onCloseVideo: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     bluetoothStatus: String,
@@ -479,7 +487,7 @@ private fun DroidLinkHome(
             }
             ChatPanel(messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange, onSend = onSendChat,
                 modifier = Modifier.bringIntoViewRequester(chatAnchor))
-            ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto,
+            ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto, onOpenVideo = onOpenVideo,
                 modifier = Modifier.bringIntoViewRequester(photoAnchor))
             MusicPanel(title = musicTitle, status = musicStatus, playing = musicPlaying,
                 onPick = onPickMusic, onToggle = onToggleMusic,
@@ -510,6 +518,7 @@ private fun DroidLinkHome(
                 )
             }
             if (selectedPhoto != null) FullScreenPhoto(file = selectedPhoto, onClose = onClosePhoto)
+            if (selectedVideo != null) FullScreenVideo(file = selectedVideo!!, onClose = onCloseVideo)
             Box(Modifier.fillMaxWidth().shadow(26.dp, RoundedCornerShape(28.dp))
                 .background(Brush.verticalGradient(listOf(Color(0xCCB8F4FF), Color(0x99213D59), Color(0xCC101E32))), RoundedCornerShape(28.dp))
                 .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.72f), Cyan.copy(alpha = 0.34f), Color.White.copy(alpha = 0.12f))), RoundedCornerShape(28.dp))
@@ -563,34 +572,70 @@ private fun ChatPanel(messages: List<String>, draft: String, onDraftChange: (Str
 }
 
 @Composable
-private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit, modifier: Modifier = Modifier) {
+private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit, onOpenVideo: (File) -> Unit, modifier: Modifier = Modifier) {
     val photos = files.filter { it.extension.lowercase() in listOf("jpg","jpeg","png","webp","gif","bmp") }
+    val videos = files.filter { it.extension.lowercase() in listOf("mp4","m4v","mov","3gp","webm","mkv") }
     Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Cyan)
                 Text("Галерея DroidLink", modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                Text("${photos.size} фото", color = Muted, fontSize = 12.sp)
+                Text("${photos.size} фото • ${videos.size} видео", color = Muted, fontSize = 12.sp)
             }
-            if (photos.isEmpty()) {
-                Text("Полученные фотографии появятся здесь. Нажми на фото, чтобы открыть его во весь экран.", color = Muted, fontSize = 12.sp)
+            if (photos.isEmpty() && videos.isEmpty()) {
+                Text("Полученные фото и видео появятся здесь.", color = Muted, fontSize = 12.sp)
             } else {
                 photos.take(12).forEach { file ->
                     Row(Modifier.fillMaxWidth().clickable { onOpenPhoto(file) }.padding(vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Image, contentDescription = null, tint = Cyan)
                         Text(file.name, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, fontSize = 13.sp)
-                        Text("Открыть", color = Cyan, fontSize = 12.sp)
+                        Text("Фото", color = Cyan, fontSize = 12.sp)
                     }
                 }
-                Text("Нажми на фотографию для полноэкранного просмотра.", color = Muted, fontSize = 11.sp)
+                videos.take(12).forEach { file ->
+                    Row(Modifier.fillMaxWidth().clickable { onOpenVideo(file) }.padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.PlayCircle, contentDescription = null, tint = Cyan)
+                        Text(file.name, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, fontSize = 13.sp)
+                        Text("Играть", color = Cyan, fontSize = 12.sp)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
+@Composable
+private fun FullScreenVideo(file: File, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            color = Color(0xFF07111F),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(file.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                    TextButton(onClick = onClose) { Text("Закрыть") }
+                }
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    factory = { context ->
+                        VideoView(context).apply {
+                            setMediaController(MediaController(context))
+                            setVideoPath(file.absolutePath)
+                            setOnPreparedListener { player -> player.start() }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
 private fun MusicPanel(title: String, status: String, playing: Boolean, onPick: () -> Unit,
                        onToggle: () -> Unit, modifier: Modifier = Modifier) {
     Card(modifier = modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel),
