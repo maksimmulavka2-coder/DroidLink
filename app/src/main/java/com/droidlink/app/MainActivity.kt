@@ -17,6 +17,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -50,7 +52,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val Navy = Color(0xFF08111F)
-private val Panel = Color(0xFF111F32)
+private val Panel = Color(0x991A2B40)
 private val Cyan = Color(0xFF39D6E8)
 private val Muted = Color(0xFF91A4BA)
 private val Green = Color(0xFF62D6A5)
@@ -337,7 +339,7 @@ private fun DroidLinkHome(
                 Text("0.7.0", color = Muted, fontSize = 11.sp)
             }
 
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
+            Card(modifier = Modifier.fillMaxWidth().shadow(22.dp, RoundedCornerShape(24.dp)).border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.42f), Cyan.copy(alpha = 0.18f), Color.White.copy(alpha = 0.06f))), RoundedCornerShape(24.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Wifi, tint = Cyan, contentDescription = null)
@@ -372,7 +374,7 @@ private fun DroidLinkHome(
 
             Text("ВОЗМОЖНОСТИ", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             FeatureCard(Icons.Filled.Folder, "Передача файлов", "Приём фото, видео и документов с iPhone по Wi-Fi")
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Card(modifier = Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(22.dp)).border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.34f), Cyan.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f))), RoundedCornerShape(22.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = Cyan)
@@ -388,7 +390,7 @@ private fun DroidLinkHome(
             }
             ChatPanel(messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange, onSend = onSendChat)
             ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto)
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Card(modifier = Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(22.dp)).border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.ScreenShare, contentDescription = null, tint = Cyan)
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -414,17 +416,18 @@ private fun DroidLinkHome(
                 )
             }
             if (selectedPhoto != null) FullScreenPhoto(file = selectedPhoto, onClose = onClosePhoto)
-            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2B40)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.fillMaxWidth().shadow(26.dp, RoundedCornerShape(28.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xCCB8F4FF), Color(0x99213D59), Color(0xCC101E32))), RoundedCornerShape(28.dp))
+                .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.72f), Cyan.copy(alpha = 0.34f), Color.White.copy(alpha = 0.12f))), RoundedCornerShape(28.dp))
+                .padding(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     listOf(Icons.Filled.Home to "Главная", Icons.Filled.Chat to "Чат",
                         Icons.Filled.PhotoLibrary to "Фото", Icons.Filled.MusicNote to "Музыка").forEachIndexed { index, item ->
-                        Column(Modifier.weight(1f).background(if (index == 0) Cyan.copy(alpha = 0.18f) else Color.Transparent,
-                            RoundedCornerShape(15.dp)).padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(item.first, contentDescription = item.second, tint = if (index == 0) Color.White else Muted)
-                            Text(item.second, color = if (index == 0) Color.White else Muted, fontSize = 10.sp)
+                        Column(Modifier.weight(1f).background(if (index == 0) Color.White.copy(alpha = 0.20f) else Color.Transparent,
+                            RoundedCornerShape(17.dp)).border(1.dp, if (index == 0) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(17.dp))
+                            .padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(item.first, contentDescription = item.second, tint = Color.White)
+                            Text(item.second, color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp)
                         }
                     }
                 }
