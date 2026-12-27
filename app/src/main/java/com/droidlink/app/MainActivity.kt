@@ -441,32 +441,47 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun findWifiIpv4(): String? {
-        // On hotspot hosts mobile data may be the active network, so inspect
-        // Wi-Fi/AP interfaces if ConnectivityManager does not expose the AP IP.
+        // Never use the generic active network blindly: while the Vivo hotspot
+        // is enabled Android often reports cellular data as active. That IP is
+        // unreachable from the iPhone. Prefer the actual Wi-Fi/AP interface.
         try {
             val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val network = manager.activeNetwork
-            val properties = network?.let { manager.getLinkProperties(it) }
-            val activeAddress = properties?.linkAddresses
-                ?.mapNotNull { it.address as? Inet4Address }
-                ?.firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-                ?.hostAddress
-            if (activeAddress != null) return activeAddress
+            val capabilities = network?.let { manager.getNetworkCapabilities(it) }
+            if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                val wifiAddress = manager.getLinkProperties(network)?.linkAddresses
+                    ?.mapNotNull { it.address as? Inet4Address }
+                    ?.firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                    ?.hostAddress
+                if (wifiAddress != null) return wifiAddress
+            }
         } catch (_: Exception) { }
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            val preferred = interfaces.sortedBy {
-                when (it.name.lowercase()) {
-                    "wlan0" -> 0
-                    "ap0", "swlan0", "softap0" -> 1
-                    else -> 2
+            val preferred = interfaces
+                .filter { it.isUp && !it.isLoopback }
+                .sortedBy {
+                    when (it.name.lowercase()) {
+                        "wlan0", "wifi0" -> 0
+                        "ap0", "swlan0", "softap0", "wlan1" -> 1
+                        else -> 2
+                    }
                 }
-            }
-            preferred.asSequence().filter { it.isUp && !it.isLoopback }
+            preferred.asSequence()
+                .filter { iface ->
+                    val name = iface.name.lowercase()
+                    name.startsWith("wlan") || name in setOf("ap0", "swlan0", "softap0", "wifi0")
+                }
                 .flatMap { it.inetAddresses.toList().asSequence() }
                 .filterIsInstance<Inet4Address>()
                 .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
                 ?.hostAddress
+                ?: preferred.asSequence()
+                    .filterNot { it.name.lowercase().startsWith("rmnet") || it.name.lowercase().startsWith("ccmni") }
+                    .flatMap { it.inetAddresses.toList().asSequence() }
+                    .filterIsInstance<Inet4Address>()
+                    .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                    ?.hostAddress
         } catch (_: Exception) { null }
     }
 
