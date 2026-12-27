@@ -11,6 +11,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -20,6 +21,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +74,13 @@ class MainActivity : ComponentActivity() {
     private var chatDraft by mutableStateOf("")
     private var selectedPhoto by mutableStateOf<File?>(null)
     private var bluetoothStatus by mutableStateOf("Передача через системное меню Android")
+    private var musicStatus by mutableStateOf("Выбери аудиофайл на устройстве")
+    private var musicTitle by mutableStateOf("Музыка не выбрана")
+    private var musicPlaying by mutableStateOf(false)
+    private var mediaPlayer: MediaPlayer? = null
+    private val pickMusic = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) playSelectedMusic(uri)
+    }
     private val pickFileForBluetooth = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) shareFileOverBluetooth(uri)
     }
@@ -98,7 +109,10 @@ class MainActivity : ComponentActivity() {
                     onStart = { startWifiConnection() },
                     onStop = { stopWifiConnection() },
                     bluetoothStatus = bluetoothStatus,
-                    onSendBluetoothFile = { pickFileForBluetooth.launch(arrayOf("*/*")) }
+                    onSendBluetoothFile = { pickFileForBluetooth.launch(arrayOf("*/*")) },
+                    musicStatus = musicStatus, musicTitle = musicTitle, musicPlaying = musicPlaying,
+                    onPickMusic = { pickMusic.launch(arrayOf("audio/*")) },
+                    onToggleMusic = { toggleMusic() }
                 )
             }
         }
@@ -217,6 +231,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun playSelectedMusic(uri: Uri) {
+        try {
+            mediaPlayer?.release()
+            musicTitle = queryDisplayName(uri) ?: "Аудиофайл"
+            musicStatus = "Загрузка трека…"
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(this@MainActivity, uri)
+                setOnPreparedListener { player -> player.start(); musicPlaying = true; musicStatus = "Воспроизведение" }
+                setOnCompletionListener { musicPlaying = false; musicStatus = "Трек завершён" }
+                setOnErrorListener { _, what, extra -> runOnUiThread { musicPlaying = false; musicStatus = "Ошибка аудио: $what/$extra" }; true }
+                prepareAsync()
+            }
+        } catch (e: Exception) { musicStatus = "Не удалось открыть аудио: ${e.localizedMessage}" }
+    }
+
+    private fun toggleMusic() {
+        val player = mediaPlayer ?: run { musicStatus = "Сначала выбери аудиофайл"; return }
+        try {
+            if (player.isPlaying) { player.pause(); musicPlaying = false; musicStatus = "Пауза" }
+            else { player.start(); musicPlaying = true; musicStatus = "Воспроизведение" }
+        } catch (_: Exception) { musicStatus = "Плеер ещё загружается" }
+    }
+
     private fun sendChatMessage() {
         val message = chatDraft.trim()
         if (message.isEmpty()) return
@@ -312,6 +349,8 @@ class MainActivity : ComponentActivity() {
         stopAdvertising()
         transferServer?.stop()
         transferServer = null
+        mediaPlayer?.release()
+        mediaPlayer = null
         super.onDestroy()
     }
 }
@@ -332,14 +371,24 @@ private fun DroidLinkHome(
     onStart: () -> Unit,
     onStop: () -> Unit,
     bluetoothStatus: String,
-    onSendBluetoothFile: () -> Unit
+    onSendBluetoothFile: () -> Unit,
+    musicStatus: String,
+    musicTitle: String,
+    musicPlaying: Boolean,
+    onPickMusic: () -> Unit,
+    onToggleMusic: () -> Unit
 ) {
     var showMirrorInfo by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+    val chatAnchor = remember { BringIntoViewRequester() }
+    val photoAnchor = remember { BringIntoViewRequester() }
+    val musicAnchor = remember { BringIntoViewRequester() }
     Surface(Modifier.fillMaxSize(), color = Navy) {
         Column(
             Modifier.fillMaxSize()
                 .background(Brush.verticalGradient(listOf(Color(0xFF10243A), Navy)))
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -404,8 +453,13 @@ private fun DroidLinkHome(
                     Text(bluetoothStatus, color = Cyan, fontSize = 12.sp)
                 }
             }
-            ChatPanel(messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange, onSend = onSendChat)
-            ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto)
+            ChatPanel(messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange, onSend = onSendChat,
+                modifier = Modifier.bringIntoViewRequester(chatAnchor))
+            ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto,
+                modifier = Modifier.bringIntoViewRequester(photoAnchor))
+            MusicPanel(title = musicTitle, status = musicStatus, playing = musicPlaying,
+                onPick = onPickMusic, onToggle = onToggleMusic,
+                modifier = Modifier.bringIntoViewRequester(musicAnchor))
             Card(modifier = Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(22.dp)).border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.ScreenShare, contentDescription = null, tint = Cyan)
@@ -437,10 +491,20 @@ private fun DroidLinkHome(
                 .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.72f), Cyan.copy(alpha = 0.34f), Color.White.copy(alpha = 0.12f))), RoundedCornerShape(28.dp))
                 .padding(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    listOf(Icons.Filled.Home to "Главная", Icons.Filled.Chat to "Чат",
-                        Icons.Filled.PhotoLibrary to "Фото", Icons.Filled.MusicNote to "Музыка").forEachIndexed { index, item ->
-                        Column(Modifier.weight(1f).background(if (index == 0) Color.White.copy(alpha = 0.20f) else Color.Transparent,
-                            RoundedCornerShape(17.dp)).border(1.dp, if (index == 0) Color.White.copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(17.dp))
+                    val tabs = listOf(Icons.Filled.Home to "Главная", Icons.Filled.Chat to "Чат",
+                        Icons.Filled.PhotoLibrary to "Фото", Icons.Filled.MusicNote to "Музыка")
+                    tabs.forEachIndexed { index, item ->
+                        Column(Modifier.weight(1f).clickable {
+                            scope.launch {
+                                when (index) {
+                                    0 -> scrollState.animateScrollTo(0)
+                                    1 -> chatAnchor.bringIntoView()
+                                    2 -> photoAnchor.bringIntoView()
+                                    3 -> musicAnchor.bringIntoView()
+                                }
+                            }
+                        }.background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(17.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(17.dp))
                             .padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(item.first, contentDescription = item.second, tint = Color.White)
                             Text(item.second, color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp)
@@ -456,8 +520,8 @@ private fun DroidLinkHome(
 
 
 @Composable
-private fun ChatPanel(messages: List<String>, draft: String, onDraftChange: (String) -> Unit, onSend: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+private fun ChatPanel(messages: List<String>, draft: String, onDraftChange: (String) -> Unit, onSend: () -> Unit, modifier: Modifier = Modifier) {
+    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Chat, contentDescription = null, tint = Cyan)
@@ -475,9 +539,9 @@ private fun ChatPanel(messages: List<String>, draft: String, onDraftChange: (Str
 }
 
 @Composable
-private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit) {
+private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit, modifier: Modifier = Modifier) {
     val photos = files.filter { it.extension.lowercase() in listOf("jpg","jpeg","png","webp","gif","bmp") }
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Cyan)
@@ -498,6 +562,33 @@ private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit) {
                 }
                 Text("Нажми на фотографию для полноэкранного просмотра.", color = Muted, fontSize = 11.sp)
             }
+        }
+    }
+}
+
+@Composable
+private fun MusicPanel(title: String, status: String, playing: Boolean, onPick: () -> Unit,
+                       onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    Card(modifier = modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Cyan)
+                Text("Музыкальный плеер", modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.SemiBold)
+            }
+            Text(title, color = Color.White, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onPick, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.LibraryMusic, contentDescription = null)
+                    Text("  Выбрать трек")
+                }
+                FilledTonalButton(onClick = onToggle, modifier = Modifier.weight(1f)) {
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null)
+                    Text(if (playing) " Пауза" else " Играть")
+                }
+            }
+            Text(status, color = Cyan, fontSize = 12.sp)
+            Text("Локальное воспроизведение аудио на этом телефоне.", color = Muted, fontSize = 11.sp)
         }
     }
 }
