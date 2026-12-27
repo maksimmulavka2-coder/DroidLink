@@ -209,7 +209,7 @@ private fun DroidLinkHome(
                     Text("ANDROID  ↔  IPHONE", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("0.4.0", color = Muted, fontSize = 11.sp)
+                Text("0.5.0", color = Muted, fontSize = 11.sp)
             }
 
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
@@ -238,9 +238,8 @@ private fun DroidLinkHome(
                     Text(transferMessage, color = Muted, fontSize = 12.sp)
                     if (serverActive) {
                         HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-                        Text("Адрес Vivo в локальной сети", color = Muted, fontSize = 12.sp)
-                        Text(serverUrl, color = Cyan, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("1. Подключи оба устройства к одной Wi-Fi сети.\n2. Открой адрес выше в Safari на iPhone.\n3. Выбери фото или видео и нажми «Отправить».",
+                        Text("Автоматическое обнаружение включено", color = Cyan, fontWeight = FontWeight.SemiBold)
+                        Text("Открой DroidLink на iPhone. Vivo появится в списке устройств — IP вводить не нужно.",
                             color = Color.White, fontSize = 13.sp, lineHeight = 20.sp)
                     }
                 }
