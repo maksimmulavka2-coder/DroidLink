@@ -35,6 +35,9 @@ struct ContentView: View {
     @State private var musicStatus = "Выбери аудиофайл"
     @State private var musicPlaying = false
     @State private var pollTask: Task<Void, Never>?
+    @State private var receivedPhotoStatus = "Фото от Vivo появятся здесь"
+    @State private var fpsTestResult = "Тест ещё не запускался"
+    @State private var fpsTesting = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -142,7 +145,7 @@ struct ContentView: View {
                 .id("chat-section")
 
                 Button { pickerPresented = true } label: {
-                    Label("Выбрать фотографии", systemImage: "photo.on.rectangle.angled")
+                    Label("Отправить фото на Vivo", systemImage: "paperplane.fill")
                         .frame(maxWidth: .infinity).padding()
                         .background(selectedDevice == nil || busy ? Color.gray : Color.cyan)
                         .foregroundColor(.black).cornerRadius(14)
@@ -156,6 +159,28 @@ struct ContentView: View {
                 }
                 .disabled(selectedDevice == nil || busy)
                 .id("photo-section")
+                Text(receivedPhotoStatus).font(.caption).foregroundColor(.cyan)
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("ТЕСТ СВЯЗИ И FPS", systemImage: "speedometer").font(.caption.bold()).foregroundColor(.cyan)
+                    HStack {
+                        Text("Экран iPhone: \(UIScreen.main.maximumFramesPerSecond) Гц").font(.footnote).foregroundColor(.white)
+                        Spacer()
+                        Text("Экран Vivo: смотри на Android").font(.caption2).foregroundColor(.gray)
+                    }
+                    Button { Task { await runFrameBenchmark() } } label: {
+                        HStack {
+                            if fpsTesting { ProgressView().tint(.black) }
+                            Text(fpsTesting ? "Измеряем…" : "Проверить FPS передачи")
+                        }.frame(maxWidth: .infinity).padding()
+                            .background(fpsTesting || selectedDevice == nil ? Color.gray : Color.cyan, in: RoundedRectangle(cornerRadius: 14))
+                            .foregroundColor(.black)
+                    }.disabled(fpsTesting || selectedDevice == nil || busy)
+                    Text(fpsTestResult).font(.footnote).foregroundColor(.white.opacity(0.8))
+                    Text("Тест передаёт короткие контрольные кадры и измеряет успешные обмены в секунду, а не зеркалирование экрана.")
+                        .font(.caption2).foregroundColor(.gray)
+                }
+                .padding(14).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
 
                 VStack(alignment: .leading, spacing: 12) {
                     Label("МУЗЫКА", systemImage: "music.note").font(.caption.bold()).foregroundColor(.cyan)
@@ -515,6 +540,82 @@ struct ContentView: View {
         }
     }
 
+    private func pollQueuedPhotos() async {
+        guard let device = selectedDevice else { return }
+        let connection = NWConnection(to: device.endpoint, using: .tcp)
+        do {
+            try await startConnection(connection)
+            var request = Data()
+            request.appendBE(Int32(bitPattern: 0x444C4E4B))
+            request.appendBE(Int32(6))
+            try await sendData(request, on: connection)
+            let countData = try await receiveExact(4, on: connection)
+            let count = Int(countData.readInt32BE() ?? 0)
+            guard count > 0 && count <= 10 else { connection.cancel(); return }
+            var savedNames: [String] = []
+            for _ in 0..<count {
+                let nameLengthData = try await receiveExact(4, on: connection)
+                let nameLength = Int(nameLengthData.readInt32BE() ?? 0)
+                guard nameLength > 0 && nameLength <= 1024 else { break }
+                let nameData = try await receiveExact(nameLength, on: connection)
+                let rawName = String(data: nameData, encoding: .utf8) ?? "Vivo-photo.jpg"
+                let sizeData = try await receiveExact(8, on: connection)
+                let size = Int64(sizeData.readInt64BE() ?? 0)
+                guard size > 0 && size <= 20 * 1024 * 1024 else { break }
+                let photoData = try await receiveExact(Int(size), on: connection)
+                let safeName = URL(fileURLWithPath: rawName).lastPathComponent
+                    .replacingOccurrences(of: "/", with: "_")
+                let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                let destination = docs.appendingPathComponent("Vivo-\(safeName)")
+                try photoData.write(to: destination, options: .atomic)
+                savedNames.append(destination.lastPathComponent)
+            }
+            connection.cancel()
+            if !savedNames.isEmpty {
+                await MainActor.run { receivedPhotoStatus = "Получено с Vivo: " + savedNames.joined(separator: ", ") }
+            }
+        } catch {
+            connection.cancel()
+        }
+    }
+
+    private func runFrameBenchmark() async {
+        guard let device = selectedDevice else { return }
+        await MainActor.run { fpsTesting = true; fpsTestResult = "Подготовка теста…" }
+        let started = Date()
+        var completed = 0
+        var totalRTT: Double = 0
+        for frame in 0..<40 {
+            if Task.isCancelled { break }
+            let connection = NWConnection(to: device.endpoint, using: .tcp)
+            do {
+                try await startConnection(connection)
+                var packet = Data()
+                packet.appendBE(Int32(bitPattern: 0x444C4E4B))
+                packet.appendBE(Int32(7))
+                packet.appendBE(Int32(frame))
+                let tick = Date()
+                try await sendData(packet, on: connection)
+                let response = try await receiveExact(4, on: connection)
+                connection.cancel()
+                if response.readInt32BE() == Int32(frame) {
+                    completed += 1
+                    totalRTT += Date().timeIntervalSince(tick) * 1000
+                }
+            } catch { connection.cancel() }
+            await MainActor.run {
+                fpsTestResult = "Проверено контрольных кадров: \(completed)/40"
+            }
+        }
+        let elapsed = max(Date().timeIntervalSince(started), 0.001)
+        let rate = Double(completed) / elapsed
+        let avg = completed > 0 ? totalRTT / Double(completed) : 0
+        await MainActor.run {
+            fpsTesting = false
+            fpsTestResult = String(format: "Кадры канала: %.1f FPS • средний RTT: %.0f мс • успешно: %d/40", rate, avg, completed)
+        }
+    }
+
     private func pollLoop() async {
         while !Task.isCancelled {
             if let device = selectedDevice {
@@ -544,6 +645,7 @@ struct ContentView: View {
                 }
             }
             await pollMusicControl()
+            await pollQueuedPhotos()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
     }
