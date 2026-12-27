@@ -1,48 +1,102 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+import Network
 
 @main
 struct DroidLinkApp: App {
-    var body: some Scene {
-        WindowGroup { ContentView() }
-    }
+    var body: some Scene { WindowGroup { ContentView() } }
+}
+
+struct DiscoveredDevice: Identifiable {
+    let id: String
+    let name: String
+    let endpoint: NWEndpoint
 }
 
 struct ContentView: View {
-    @State private var host = "192.168.1.138"
+    @State private var devices: [DiscoveredDevice] = []
+    @State private var selectedDevice: DiscoveredDevice?
     @State private var pickerPresented = false
-    @State private var status = "Введи IP-адрес Vivo и выбери фотографии."
+    @State private var status = "Ищем устройства DroidLink в этой Wi-Fi сети…"
     @State private var busy = false
+    @State private var browser: NWBrowser?
 
     var body: some View {
-        NavigationView {
-            ZStack {
-                Color(red: 0.03, green: 0.07, blue: 0.13).ignoresSafeArea()
-                VStack(spacing: 18) {
-                    Image(systemName: "iphone.and.arrow.forward").font(.system(size: 48)).foregroundColor(.cyan)
-                    Text("DroidLink").font(.largeTitle.bold()).foregroundColor(.white)
-                    Text("Связь iPhone ↔ Android по Wi-Fi").foregroundColor(.gray)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("АДРЕС ANDROID").font(.caption.bold()).foregroundColor(.cyan)
-                        TextField("IP-адрес Vivo, например 192.168.1.10", text: $host)
-                            .keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never)
-                            .autocorrectionDisabled().padding().background(Color.white.opacity(0.1)).cornerRadius(12)
-                            .foregroundColor(.white)
-                    }
-                    Button { pickerPresented = true } label: {
-                        Label("Выбрать фото", systemImage: "photo.on.rectangle.angled")
-                            .frame(maxWidth: .infinity).padding()
-                            .background(Color.cyan).foregroundColor(.black).cornerRadius(14)
+        ZStack {
+            Color(red: 0.03, green: 0.07, blue: 0.13).ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "iphone.and.arrow.forward")
+                    .font(.system(size: 46)).foregroundColor(.cyan)
+                Text("DroidLink").font(.largeTitle.bold()).foregroundColor(.white)
+                Text("Нативная связь iPhone ↔ Android")
+                    .foregroundColor(.gray)
+
+                HStack {
+                    Circle().fill(devices.isEmpty ? Color.orange : Color.green).frame(width: 9, height: 9)
+                    Text(devices.isEmpty ? "Поиск устройств…" : "Найдено устройств: \(devices.count)")
+                        .font(.subheadline).foregroundColor(.white.opacity(0.8))
+                    Spacer()
+                    Button { startDiscovery() } label: {
+                        Image(systemName: "arrow.clockwise").foregroundColor(.cyan)
                     }
                     .disabled(busy)
-                    Text(status).font(.footnote).foregroundColor(.white.opacity(0.8)).multilineTextAlignment(.center)
-                    Spacer()
-                    Text("Оба устройства должны быть в одной Wi-Fi сети.").font(.caption).foregroundColor(.gray)
-                }.padding(24)
+                }
+                .padding(.horizontal, 4)
+
+                if devices.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "wifi.slash").font(.system(size: 30)).foregroundColor(.gray)
+                        Text("Vivo пока не найден").font(.headline).foregroundColor(.white)
+                        Text("На Vivo открой DroidLink и нажми «Включить обнаружение». Оба телефона должны быть в одной Wi‑Fi сети.")
+                            .font(.footnote).multilineTextAlignment(.center)
+                            .foregroundColor(.gray)
+                    }
+                    .frame(maxWidth: .infinity).padding(22)
+                    .background(Color.white.opacity(0.06)).cornerRadius(18)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("УСТРОЙСТВА РЯДОМ").font(.caption.bold()).foregroundColor(.cyan)
+                        ForEach(devices) { device in
+                            Button {
+                                selectedDevice = device
+                                status = "Выбрано: \(device.name)"
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "iphone.gen3").font(.title2).foregroundColor(.cyan)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(device.name).font(.headline).foregroundColor(.white)
+                                        Text("DroidLink • Wi‑Fi").font(.caption).foregroundColor(.gray)
+                                    }
+                                    Spacer()
+                                    if selectedDevice?.id == device.id {
+                                        Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                                    }
+                                }
+                                .padding(14).background(Color.white.opacity(0.08)).cornerRadius(14)
+                            }
+                        }
+                    }
+                }
+
+                Button { pickerPresented = true } label: {
+                    Label("Выбрать фотографии", systemImage: "photo.on.rectangle.angled")
+                        .frame(maxWidth: .infinity).padding()
+                        .background(selectedDevice == nil || busy ? Color.gray : Color.cyan)
+                        .foregroundColor(.black).cornerRadius(14)
+                }
+                .disabled(selectedDevice == nil || busy)
+
+                Text(status).font(.footnote).foregroundColor(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+                Spacer()
+                Text("Передача идёт напрямую через TCP. Браузер не используется.")
+                    .font(.caption2).foregroundColor(.gray).multilineTextAlignment(.center)
             }
-            .navigationBarHidden(true)
+            .padding(22)
         }
+        .onAppear { startDiscovery() }
+        .onDisappear { browser?.cancel(); browser = nil }
         .sheet(isPresented: $pickerPresented) {
             PhotoPicker { images in
                 Task { await send(images: images) }
@@ -50,44 +104,147 @@ struct ContentView: View {
         }
     }
 
+    private func startDiscovery() {
+        browser?.cancel()
+        devices = []
+        status = "Ищем устройства DroidLink…"
+        let params = NWParameters.tcp
+        let newBrowser = NWBrowser(for: .bonjour(type: "_droidlink._tcp", domain: nil), using: params)
+        newBrowser.browseResultsChangedHandler = { results, _ in
+            let found = results.compactMap { result -> DiscoveredDevice? in
+                guard case let .service(name, _, _, _) = result.endpoint else { return nil }
+                return DiscoveredDevice(id: name, name: name, endpoint: result.endpoint)
+            }
+            DispatchQueue.main.async {
+                self.devices = found
+                if found.isEmpty {
+                    self.status = "Устройства не найдены. Проверь Wi‑Fi и сервер на Vivo."
+                } else if self.selectedDevice == nil || !found.contains(where: { $0.id == self.selectedDevice?.id }) {
+                    self.selectedDevice = found.first
+                    self.status = "Найдено: \(found.first!.name)"
+                }
+            }
+        }
+        newBrowser.stateUpdateHandler = { state in
+            if case let .failed(error) = state {
+                DispatchQueue.main.async { self.status = "Ошибка поиска: \(error.localizedDescription)" }
+            }
+        }
+        browser = newBrowser
+        newBrowser.start(queue: .main)
+    }
+
     @MainActor
     private func send(images: [(String, Data)]) async {
-        guard !host.trimmingCharacters(in: .whitespaces).isEmpty else {
-            status = "Укажи IP-адрес Android."
+        guard let device = selectedDevice else {
+            status = "Сначала выбери Android-устройство."
+            return
+        }
+        guard !images.isEmpty else {
+            status = "Фотографии не выбраны."
             return
         }
         busy = true
         defer { busy = false }
-        var sent = 0
-        for (name, data) in images {
-            guard let safeName = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                  let url = URL(string: "http://\(host):8765/upload?name=\(safeName)") else {
-                status = "Неверный адрес Android."
-                return
+
+        let connection = NWConnection(to: device.endpoint, using: .tcp)
+        do {
+            try await startConnection(connection)
+            var header = Data()
+            header.appendBE(Int32(bitPattern: 0x444C4E4B))
+            header.appendBE(Int32(images.count))
+            try await sendData(header, on: connection)
+
+            for (index, item) in images.enumerated() {
+                let nameData = Data(item.0.utf8)
+                var metadata = Data()
+                metadata.appendBE(Int32(nameData.count))
+                metadata.append(nameData)
+                metadata.appendBE(Int64(item.1.count))
+                try await sendData(metadata, on: connection)
+                try await sendData(item.1, on: connection)
+                status = "Отправлено \(index + 1) из \(images.count): \(item.0)"
             }
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            do {
-                let (_, response) = try await URLSession.shared.upload(for: request, from: data)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                    status = "Android отклонил файл: \(name)"
-                    return
+
+            let reply = try await receiveData(on: connection)
+            guard reply.count == 4, reply.readInt32BE() == 0x4F4B4159 else {
+                throw NSError(domain: "DroidLink", code: 2,
+                              userInfo: [NSLocalizedDescriptionKey: "Android не подтвердил передачу."])
+            }
+            status = "Готово! Файлы переданы на \(device.name)."
+            connection.cancel()
+        } catch {
+            connection.cancel()
+            status = "Не удалось передать файлы: \(error.localizedDescription)"
+        }
+    }
+
+    private func startConnection(_ connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            let gate = ConnectionContinuation(continuation)
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready: gate.succeed()
+                case .failed(let error): gate.fail(error)
+                case .cancelled: gate.fail(NSError(domain: "DroidLink", code: -1))
+                default: break
                 }
-                sent += 1
-                status = "Отправлено \(sent) из \(images.count): \(name)"
-            } catch {
-                status = "Не удалось подключиться. Проверь IP и Wi-Fi. \(error.localizedDescription)"
-                return
+            }
+            connection.start(queue: .global(qos: .userInitiated))
+        }
+    }
+
+    private func sendData(_ data: Data, on connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume(returning: ()) }
+            })
+        }
+    }
+
+    private func receiveData(on connection: NWConnection) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { data, _, _, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let data { continuation.resume(returning: data) }
+                else { continuation.resume(throwing: NSError(domain: "DroidLink", code: 3)) }
             }
         }
-        status = "Готово! Отправлено фотографий: \(sent). Открой галерею DroidLink на Vivo."
+    }
+}
+
+final class ConnectionContinuation {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var completed = false
+    init(_ continuation: CheckedContinuation<Void, Error>) { self.continuation = continuation }
+    func succeed() { finish(nil) }
+    func fail(_ error: Error) { finish(error) }
+    private func finish(_ error: Error?) {
+        lock.lock()
+        guard !completed else { lock.unlock(); return }
+        completed = true
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        if let error { c?.resume(throwing: error) } else { c?.resume(returning: ()) }
+    }
+}
+
+extension Data {
+    mutating func appendBE<T: FixedWidthInteger>(_ value: T) {
+        var big = value.bigEndian
+        Swift.withUnsafeBytes(of: &big) { append(contentsOf: $0) }
+    }
+    func readInt32BE() -> Int32? {
+        guard count >= 4 else { return nil }
+        return self.withUnsafeBytes { $0.loadUnaligned(as: Int32.self).bigEndian }
     }
 }
 
 struct PhotoPicker: UIViewControllerRepresentable {
     let onPicked: ([(String, Data)]) -> Void
-
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
         config.filter = .images
@@ -96,15 +253,12 @@ struct PhotoPicker: UIViewControllerRepresentable {
         picker.delegate = context.coordinator
         return picker
     }
-
     func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
-
     func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked) }
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
         let onPicked: ([(String, Data)]) -> Void
         init(onPicked: @escaping ([(String, Data)]) -> Void) { self.onPicked = onPicked }
-
         private func loadImageData(from provider: NSItemProvider) async -> Data? {
             await withCheckedContinuation { continuation in
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
@@ -112,7 +266,6 @@ struct PhotoPicker: UIViewControllerRepresentable {
                 }
             }
         }
-
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true)
             Task {
