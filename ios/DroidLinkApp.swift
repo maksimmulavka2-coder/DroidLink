@@ -28,6 +28,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             ZStack { Color(red: 0.025, green: 0.055, blue: 0.105); RadialGradient(colors: [Color.cyan.opacity(0.24), .clear], center: .topLeading, startRadius: 12, endRadius: 520); LinearGradient(colors: [Color.white.opacity(0.07), .clear, Color.blue.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing) }.ignoresSafeArea()
+            ScrollView(.vertical) {
             VStack(spacing: 18) {
                 Image(systemName: "iphone.and.arrow.forward")
                     .font(.system(size: 46)).foregroundColor(.cyan)
@@ -120,6 +121,7 @@ struct ContentView: View {
                     .font(.caption2).foregroundColor(.gray).multilineTextAlignment(.center)
             }
             .padding(22)
+            }
             .safeAreaInset(edge: .bottom) { GlassDock() }
         }
         .onAppear {
