@@ -21,6 +21,9 @@ struct ContentView: View {
     @State private var status = "Ищем устройства DroidLink в этой Wi-Fi сети…"
     @State private var busy = false
     @State private var browser: NWBrowser?
+    @State private var chatMessages: [String] = []
+    @State private var chatDraft = ""
+    @State private var pollTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -79,6 +82,29 @@ struct ContentView: View {
                     }
                 }
 
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("ЧАТ С ANDROID").font(.caption.bold()).foregroundColor(.cyan)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if chatMessages.isEmpty {
+                                Text("Здесь появятся сообщения с Vivo.").foregroundColor(.gray)
+                            }
+                            ForEach(Array(chatMessages.suffix(40).enumerated()), id: \.offset) { _, message in
+                                Text(message).foregroundColor(.white).frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(10).background(Color.white.opacity(0.08)).cornerRadius(10)
+                            }
+                        }
+                    }.frame(maxHeight: 180)
+                    HStack {
+                        TextField("Сообщение…", text: $chatDraft).textFieldStyle(.roundedBorder)
+                        Button { sendChat() } label: {
+                            Image(systemName: "paperplane.fill").padding(11)
+                                .background(Color.cyan).foregroundColor(.black).cornerRadius(10)
+                        }.disabled(selectedDevice == nil || chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(12).background(Color.white.opacity(0.06)).cornerRadius(16)
+
                 Button { pickerPresented = true } label: {
                     Label("Выбрать фотографии", systemImage: "photo.on.rectangle.angled")
                         .frame(maxWidth: .infinity).padding()
@@ -95,8 +121,15 @@ struct ContentView: View {
             }
             .padding(22)
         }
-        .onAppear { startDiscovery() }
-        .onDisappear { browser?.cancel(); browser = nil }
+        .onAppear {
+            startDiscovery()
+            pollTask = Task { await pollLoop() }
+        }
+        .onDisappear {
+            browser?.cancel()
+            browser = nil
+            pollTask?.cancel()
+        }
         .sheet(isPresented: $pickerPresented) {
             PhotoPicker { images in
                 Task { await send(images: images) }
@@ -152,6 +185,7 @@ struct ContentView: View {
             try await startConnection(connection)
             var header = Data()
             header.appendBE(Int32(bitPattern: 0x444C4E4B))
+            header.appendBE(Int32(1))
             header.appendBE(Int32(images.count))
             try await sendData(header, on: connection)
 
@@ -176,6 +210,75 @@ struct ContentView: View {
         } catch {
             connection.cancel()
             status = "Не удалось передать файлы: \(error.localizedDescription)"
+        }
+    }
+
+
+    private func sendChat() {
+        guard let device = selectedDevice else { return }
+        let message = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        chatDraft = ""
+        Task {
+            do {
+                let connection = NWConnection(to: device.endpoint, using: .tcp)
+                try await startConnection(connection)
+                var packet = Data()
+                packet.appendBE(Int32(bitPattern: 0x444C4E4B))
+                packet.appendBE(Int32(2))
+                let bytes = Data(message.utf8)
+                packet.appendBE(Int32(bytes.count))
+                packet.append(bytes)
+                try await sendData(packet, on: connection)
+                let ack = try await receiveData(on: connection)
+                connection.cancel()
+                guard ack.readInt32BE() == 0x4F4B4159 else { throw NSError(domain: "DroidLink", code: 4) }
+                await MainActor.run { chatMessages.append("iPhone: " + message) }
+            } catch {
+                await MainActor.run { status = "Чат: \(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private func pollLoop() async {
+        while !Task.isCancelled {
+            if let device = selectedDevice {
+                do {
+                    let connection = NWConnection(to: device.endpoint, using: .tcp)
+                    try await startConnection(connection)
+                    var packet = Data()
+                    packet.appendBE(Int32(bitPattern: 0x444C4E4B))
+                    packet.appendBE(Int32(3))
+                    try await sendData(packet, on: connection)
+                    let countData = try await receiveExact(4, on: connection)
+                    let count = Int(countData.readInt32BE() ?? 0)
+                    if count > 0 && count <= 50 {
+                        var incoming: [String] = []
+                        for _ in 0..<count {
+                            let lengthData = try await receiveExact(4, on: connection)
+                            let length = Int(lengthData.readInt32BE() ?? 0)
+                            guard length > 0 && length <= 8000 else { break }
+                            let data = try await receiveExact(length, on: connection)
+                            incoming.append("Vivo: " + (String(data: data, encoding: .utf8) ?? ""))
+                        }
+                        await MainActor.run { chatMessages.append(contentsOf: incoming) }
+                    }
+                    connection.cancel()
+                } catch {
+                    // Retry after a temporary Wi-Fi interruption.
+                }
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+
+    private func receiveExact(_ length: Int, on connection: NWConnection) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            connection.receive(minimumIncompleteLength: length, maximumLength: length) { data, _, _, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let data, data.count == length { continuation.resume(returning: data) }
+                else { continuation.resume(throwing: NSError(domain: "DroidLink", code: 5)) }
+            }
         }
     }
 
