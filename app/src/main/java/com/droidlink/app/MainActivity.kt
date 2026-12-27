@@ -433,9 +433,10 @@ class MainActivity : ComponentActivity() {
     private fun publishReceivedFileToGallery(file: File): String {
         val extension = file.extension.lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            ?: return "Получен файл: ${file.name} (внутри DroidLink)"
         val collection = when {
-            mime?.startsWith("image/") == true -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            mime?.startsWith("video/") == true -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             else -> return "Получен файл: ${file.name} (внутри DroidLink)"
         }
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
