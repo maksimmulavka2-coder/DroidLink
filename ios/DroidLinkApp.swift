@@ -23,6 +23,7 @@ struct ContentView: View {
     @State private var browser: NWBrowser?
     @State private var chatMessages: [String] = []
     @State private var chatDraft = ""
+    @State private var manualAddress = ""
     @State private var pollTask: Task<Void, Never>?
 
     var body: some View {
@@ -47,6 +48,27 @@ struct ContentView: View {
                     .disabled(busy)
                 }
                 .padding(.horizontal, 4)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("ПОДКЛЮЧЕНИЕ ПО АДРЕСУ").font(.caption.bold()).foregroundColor(.cyan)
+                    Text("Если автопоиск не сработал, введи IP, который показывает Vivo. Порт уже настроен.")
+                        .font(.footnote).foregroundColor(.gray)
+                    HStack {
+                        TextField("Например, 192.168.43.1", text: $manualAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.numbersAndPunctuation)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Подключить") { connectManually() }
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 13).padding(.vertical, 10)
+                            .background(Color.cyan, in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundColor(.black)
+                    }
+                }
+                .padding(14)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.2), lineWidth: 1))
 
                 if devices.isEmpty {
                     VStack(spacing: 10) {
@@ -138,6 +160,18 @@ struct ContentView: View {
                 Task { await send(images: images) }
             }
         }
+    }
+
+    private func connectManually() {
+        let host = manualAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let address = IPv4Address(host) else {
+            status = "Проверь IP-адрес. Нужен формат вроде 192.168.43.1"
+            return
+        }
+        let endpoint = NWEndpoint.hostPort(host: .ipv4(address), port: 8765)
+        let device = DiscoveredDevice(id: "manual-\\(host)", name: "Vivo (\\(host))", endpoint: endpoint)
+        selectedDevice = device
+        status = "Адрес добавлен. Попробуй отправить фото или сообщение для проверки связи."
     }
 
     private func startDiscovery() {
