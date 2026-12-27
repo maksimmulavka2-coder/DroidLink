@@ -9,6 +9,7 @@ targets:
     platform: iOS
     sources:
       - path: DroidLinkApp.swift
+      - path: Assets.xcassets
     info:
       path: Info.plist
     settings:
