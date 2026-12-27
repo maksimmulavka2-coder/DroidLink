@@ -629,7 +629,7 @@ private fun DroidLinkHome(
                     Text("ANDROID  ↔  IPHONE", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("1.0.0", color = Muted, fontSize = 11.sp)
+                Text("1.1.0", color = Muted, fontSize = 11.sp)
             }
 
             Card(modifier = Modifier.fillMaxWidth().shadow(22.dp, RoundedCornerShape(24.dp)).border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.42f), Cyan.copy(alpha = 0.18f), Color.White.copy(alpha = 0.06f))), RoundedCornerShape(24.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
@@ -761,7 +761,7 @@ private fun DroidLinkHome(
                     }
                 }
             }
-            Text("DroidLink 1.0.0 • Wi-Fi + Bluetooth", color = Muted, fontSize = 11.sp,
+            Text("DroidLink 1.1.0 • Wi-Fi + Bluetooth", color = Muted, fontSize = 11.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
