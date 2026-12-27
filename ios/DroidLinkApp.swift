@@ -353,8 +353,23 @@ struct ContentView: View {
         }
         let endpoint = NWEndpoint.hostPort(host: .ipv4(address), port: 8765)
         let device = DiscoveredDevice(id: "manual-\(host)", name: "Vivo (\(host))", endpoint: endpoint)
-        selectedDevice = device
-        status = "Адрес добавлен. Попробуй отправить фото или сообщение для проверки связи."
+        status = "Проверяю TCP-соединение с Vivo…"
+        Task {
+            let connection = NWConnection(to: endpoint, using: .tcp)
+            do {
+                try await startConnection(connection)
+                connection.cancel()
+                await MainActor.run {
+                    selectedDevice = device
+                    status = "Подключение к Vivo \(host):8765 успешно. Можно отправлять файлы и сообщения."
+                }
+            } catch {
+                connection.cancel()
+                await MainActor.run {
+                    status = "Не удалось подключиться к \(host):8765 — \(error.localizedDescription). Проверь IP на Vivo и включённый сервер."
+                }
+            }
+        }
     }
 
     private func startDiscovery() {
