@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,8 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStream
 import java.net.Inet4Address
@@ -39,7 +41,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
-import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -51,7 +52,9 @@ private val Green = Color(0xFF62D6A5)
 
 class MainActivity : ComponentActivity() {
     private var transferServer: LocalTransferServer? = null
-    private var serverUrl by mutableStateOf<String?>(null)
+    private var serverActive by mutableStateOf(false)
+    private var nsdManager: NsdManager? = null
+    private var nsdListener: NsdManager.RegistrationListener? = null
     private var connectionStatus by mutableStateOf("Не подключено")
     private var transferMessage by mutableStateOf("Нажми кнопку, чтобы запустить Wi-Fi-подключение.")
     private val receivedFiles = mutableStateListOf<File>()
@@ -66,7 +69,7 @@ class MainActivity : ComponentActivity() {
                 onBackground = Color.White, onSurface = Color.White
             )) {
                 DroidLinkHome(
-                    serverUrl = serverUrl,
+                    serverActive = serverActive,
                     connectionStatus = connectionStatus,
                     transferMessage = transferMessage,
                     receivedFiles = receivedFiles,
@@ -99,12 +102,13 @@ class MainActivity : ComponentActivity() {
             // an address while the background thread might still be failing to bind.
             server.start()
             transferServer = server
-            serverUrl = "http://$ip:8765"
-            connectionStatus = "Сервер запущен"
-            transferMessage = "Открой DroidLink на iPhone и подключись к этому Vivo."
+            serverActive = true
+            advertiseOnWifi()
+            connectionStatus = "Ожидание iPhone"
+            transferMessage = "Открой DroidLink на iPhone — Vivo появится автоматически."
         } catch (e: Exception) {
             transferServer = null
-            serverUrl = null
+            serverActive = false
             connectionStatus = "Ошибка запуска сервера"
             transferMessage = e.localizedMessage ?: "Не удалось открыть порт 8765."
         }
@@ -117,9 +121,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopWifiConnection() {
+        stopAdvertising()
         transferServer?.stop()
         transferServer = null
-        serverUrl = null
+        serverActive = false
         connectionStatus = "Не подключено"
         transferMessage = "Wi-Fi-подключение остановлено."
     }
@@ -138,7 +143,36 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) { null }
     }
 
+    private fun advertiseOnWifi() {
+        val manager = getSystemService(Context.NSD_SERVICE) as NsdManager
+        nsdManager = manager
+        val info = NsdServiceInfo().apply {
+            serviceName = "DroidLink-Vivo"
+            serviceType = "_droidlink._tcp."
+            port = 8765
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                runOnUiThread { transferMessage = "Vivo опубликован в сети. Ищи его в DroidLink на iPhone." }
+            }
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                runOnUiThread { transferMessage = "Автообнаружение не запустилось (код $errorCode)." }
+            }
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+        }
+        nsdListener = listener
+        manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+    }
+
+    private fun stopAdvertising() {
+        try { nsdListener?.let { nsdManager?.unregisterService(it) } } catch (_: Exception) {}
+        nsdListener = null
+        nsdManager = null
+    }
+
     override fun onDestroy() {
+        stopAdvertising()
         transferServer?.stop()
         transferServer = null
         super.onDestroy()
@@ -147,7 +181,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun DroidLinkHome(
-    serverUrl: String?,
+    serverActive: Boolean,
     connectionStatus: String,
     transferMessage: String,
     receivedFiles: List<File>,
@@ -184,25 +218,25 @@ private fun DroidLinkHome(
                         Icon(Icons.Filled.Wifi, tint = Cyan, contentDescription = null)
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text("Подключение по Wi-Fi", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                            Text(connectionStatus, color = if (serverUrl != null) Green else Muted, fontSize = 13.sp)
+                            Text(connectionStatus, color = if (serverActive) Green else Muted, fontSize = 13.sp)
                         }
-                        if (serverUrl != null) {
+                        if (serverActive) {
                             Icon(Icons.Filled.CheckCircle, tint = Green, contentDescription = "Сервер запущен")
                         }
                     }
                     Button(
-                        onClick = if (serverUrl == null) onStart else onStop,
+                        onClick = if (!serverActive) onStart else onStop,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (serverUrl == null) Cyan else Color(0xFFB85C64),
+                            containerColor = if (!serverActive) Cyan else Color(0xFFB85C64),
                             contentColor = Navy
                         )
                     ) {
-                        Icon(if (serverUrl == null) Icons.Filled.Link else Icons.Filled.LinkOff, contentDescription = null)
-                        Text(if (serverUrl == null) "  Подключить iPhone по Wi-Fi" else "  Отключить", fontWeight = FontWeight.Bold)
+                        Icon(if (!serverActive) Icons.Filled.Link else Icons.Filled.LinkOff, contentDescription = null)
+                        Text(if (!serverActive) "  Включить обнаружение" else "  Отключить", fontWeight = FontWeight.Bold)
                     }
                     Text(transferMessage, color = Muted, fontSize = 12.sp)
-                    if (serverUrl != null) {
+                    if (serverActive) {
                         HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
                         Text("Адрес Vivo в локальной сети", color = Muted, fontSize = 12.sp)
                         Text(serverUrl, color = Cyan, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -241,7 +275,7 @@ private fun DroidLinkHome(
                 )
             }
             if (selectedPhoto != null) FullScreenPhoto(file = selectedPhoto, onClose = onClosePhoto)
-            Text("DroidLink 0.3.0 • Wi-Fi + Photo Gallery", color = Muted, fontSize = 11.sp,
+            Text("DroidLink 0.5.0 • Native Wi-Fi", color = Muted, fontSize = 11.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
@@ -323,28 +357,15 @@ private fun RowScope.SmallFeature(icon: androidx.compose.ui.graphics.vector.Imag
     }
 }
 
-/** Small local HTTP server: iPhone Safari uploads selected files to this Android device. */
-private class LocalTransferServer(
-    private val appFilesDir: File,
-    private val onMessage: (String) -> Unit
-) {
+/** Native binary TCP receiver; no HTTP or browser. */
+private class LocalTransferServer(private val appFilesDir: File, private val onMessage: (String) -> Unit) {
     private val running = AtomicBoolean(false)
     @Volatile private var socket: ServerSocket? = null
     private val receivedDir = File(appFilesDir, "received").apply { mkdirs() }
-
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        // Bind synchronously so the app never reports "connected" before port 8765
-        // is actually listening.
-        val server = try {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 8765))
-            }
-        } catch (e: Exception) {
-            running.set(false)
-            throw e
-        }
+        val server = try { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 8765)) } }
+        catch (e: Exception) { running.set(false); throw e }
         socket = server
         Thread {
             try {
@@ -353,82 +374,54 @@ private class LocalTransferServer(
                     Thread { handleClient(client) }.apply { isDaemon = true }.start()
                 }
             } catch (e: Exception) {
-                if (running.get()) onMessage("Ошибка Wi-Fi-сервера: ${e.localizedMessage}")
+                if (running.get()) onMessage("Ошибка TCP-сервера: \${e.localizedMessage}")
             } finally {
                 running.set(false)
                 try { server.close() } catch (_: Exception) {}
                 socket = null
             }
-        }.apply { name = "DroidLink-HTTP"; isDaemon = true }.start()
+        }.apply { name = "DroidLink-TCP"; isDaemon = true }.start()
     }
-
     private fun handleClient(client: java.net.Socket) {
         client.use { connection ->
             try {
-                connection.soTimeout = 15000
-                val input = BufferedInputStream(connection.getInputStream())
-                val headerBytes = ByteArrayOutputStream()
-                var matched = 0
-                while (headerBytes.size() < 16384 && matched < 4) {
-                    val b = input.read()
-                    if (b == -1) return
-                    headerBytes.write(b)
-                    matched = when {
-                        matched == 0 && b == 13 -> 1
-                        matched == 1 && b == 10 -> 2
-                        matched == 2 && b == 13 -> 3
-                        matched == 3 && b == 10 -> 4
-                        b == 13 -> 1
-                        else -> 0
-                    }
-                }
-                val header = headerBytes.toString(StandardCharsets.ISO_8859_1.name())
-                val lines = header.split("\r\n")
-                val request = lines.firstOrNull()?.split(" ") ?: return
-                val method = request.getOrNull(0) ?: return
-                val target = request.getOrNull(1) ?: "/"
-                val contentLength = lines.firstOrNull { it.startsWith("Content-Length:", true) }
-                    ?.substringAfter(":")?.trim()?.toLongOrNull() ?: 0L
-
-                when {
-                    method == "GET" && target == "/" -> respond(connection, 200, "text/html; charset=utf-8", uploadPage().toByteArray())
-                    method == "GET" && target.startsWith("/files") -> {
-                        val files = receivedDir.listFiles()?.filter { it.isFile } ?: emptyList()
-                        val body = files.joinToString("\n") { it.name }.ifEmpty { "Пока нет полученных файлов" }
-                        respond(connection, 200, "text/plain; charset=utf-8", body.toByteArray(StandardCharsets.UTF_8))
-                    }
-                    method == "POST" && target.startsWith("/upload") -> {
-                        if (contentLength <= 0 || contentLength > 100L * 1024L * 1024L) {
-                            respond(connection, 400, "text/plain; charset=utf-8", "Недопустимый размер файла".toByteArray())
-                        } else {
-                            val rawName = target.substringAfter("name=", "upload.bin").substringBefore("&")
-                            val decoded = try { URLDecoder.decode(rawName, "UTF-8") } catch (_: Exception) { "upload.bin" }
-                            val safeName = decoded.substringAfterLast("/").substringAfterLast("\\")
-                                .replace(Regex("[^a-zA-Z0-9А-Яа-я._ -]"), "_").take(100).ifBlank { "upload.bin" }
-                            val outFile = uniqueFile(safeName)
-                            outFile.outputStream().use { output ->
-                                val buffer = ByteArray(8192)
-                                var remaining = contentLength
-                                while (remaining > 0) {
-                                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                    if (count < 0) throw java.io.EOFException("Файл передан не полностью")
-                                    output.write(buffer, 0, count)
-                                    remaining -= count
-                                }
-                            }
-                            onMessage("Получен файл: ${outFile.name}")
-                            respond(connection, 200, "text/plain; charset=utf-8", "Файл получен: ${outFile.name}".toByteArray(StandardCharsets.UTF_8))
+                connection.soTimeout = 60000
+                val input = DataInputStream(connection.getInputStream())
+                val output = DataOutputStream(connection.getOutputStream())
+                require(input.readInt() == 0x444C4E4B) { "Неверный протокол DroidLink" }
+                val count = input.readInt()
+                require(count in 1..20) { "Недопустимое число файлов" }
+                repeat(count) {
+                    val nameLength = input.readInt()
+                    require(nameLength in 1..1024) { "Недопустимое имя файла" }
+                    val nameBytes = ByteArray(nameLength)
+                    input.readFully(nameBytes)
+                    val rawName = String(nameBytes, StandardCharsets.UTF_8)
+                    val size = input.readLong()
+                    require(size in 1..(100L * 1024L * 1024L)) { "Недопустимый размер файла" }
+                    val safeName = rawName.substringAfterLast("/").substringAfterLast("\\\\")
+                        .replace(Regex("[^a-zA-Z0-9А-Яа-я._ -]"), "_").take(100).ifBlank { "received.bin" }
+                    val outFile = uniqueFile(safeName)
+                    outFile.outputStream().buffered().use { stream ->
+                        val buffer = ByteArray(16384)
+                        var remaining = size
+                        while (remaining > 0) {
+                            val amount = minOf(buffer.size.toLong(), remaining).toInt()
+                            input.readFully(buffer, 0, amount)
+                            stream.write(buffer, 0, amount)
+                            remaining -= amount
                         }
                     }
-                    else -> respond(connection, 404, "text/plain; charset=utf-8", "Not found".toByteArray())
+                    onMessage("Получен файл: \${outFile.name}")
                 }
+                output.writeInt(0x4F4B4159)
+                output.flush()
+                onMessage("Передача завершена успешно.")
             } catch (e: Exception) {
-                onMessage("Ошибка передачи: ${e.localizedMessage}")
-                try { respond(connection, 500, "text/plain; charset=utf-8", "Ошибка передачи".toByteArray()) } catch (_: Exception) {}
+                onMessage("Ошибка передачи: \${e.localizedMessage ?: "неизвестная ошибка"}")
             }
         }
     }
-
     private fun uniqueFile(name: String): File {
         var file = File(receivedDir, name)
         if (!file.exists()) return file
@@ -442,40 +435,5 @@ private class LocalTransferServer(
         } while (file.exists())
         return file
     }
-
-    private fun respond(client: java.net.Socket, status: Int, type: String, body: ByteArray) {
-        val reason = if (status == 200) "OK" else if (status == 404) "Not Found" else "Bad Request"
-        val header = "HTTP/1.1 $status $reason\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"
-        client.getOutputStream().apply {
-            write(header.toByteArray(StandardCharsets.ISO_8859_1))
-            write(body)
-            flush()
-        }
-    }
-
-    private fun uploadPage(): String = """<!doctype html>
-<html lang="ru"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta charset="utf-8"><title>DroidLink</title>
-<style>
-body{margin:0;background:#08111f;color:#fff;font:16px system-ui;padding:24px}
-main{max-width:520px;margin:8vh auto;background:#111f32;padding:24px;border-radius:22px}
-h1{color:#39d6e8}p{color:#a9bbce;line-height:1.5}
-input,button{width:100%;box-sizing:border-box;margin:12px 0;padding:15px;border:0;border-radius:12px;font-size:16px}
-button{background:#39d6e8;color:#08111f;font-weight:700}#status{white-space:pre-wrap;color:#62d6a5}
-</style><main><h1>DroidLink</h1><p>Выбери фото, видео или документ. Файл будет передан на Android по локальной Wi-Fi сети.</p>
-<input id="files" type="file" multiple><button onclick="send()">Отправить на Android</button><p id="status"></p>
-<script>
-async function send(){const f=document.getElementById('files').files;const s=document.getElementById('status');
-if(!f.length){s.textContent='Сначала выбери файлы.';return}
-for(const file of f){s.textContent='Передача: '+file.name;
-try{const r=await fetch('/upload?name='+encodeURIComponent(file.name),{method:'POST',body:file});
-if(!r.ok)throw new Error(await r.text());s.textContent+='\nГотово: '+file.name}
-catch(e){s.textContent+='\nОшибка: '+e.message;return}}
-s.textContent+='\nВсе файлы отправлены.'}
-</script></main></html>"""
-
-    fun stop() {
-        running.set(false)
-        try { socket?.close() } catch (_: Exception) {}
-    }
+    fun stop() { running.set(false); try { socket?.close() } catch (_: Exception) {} }
 }
