@@ -27,7 +27,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.03, green: 0.07, blue: 0.13).ignoresSafeArea()
+            ZStack { Color(red: 0.025, green: 0.055, blue: 0.105); RadialGradient(colors: [Color.cyan.opacity(0.24), .clear], center: .topLeading, startRadius: 12, endRadius: 520); LinearGradient(colors: [Color.white.opacity(0.07), .clear, Color.blue.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing) }.ignoresSafeArea()
             VStack(spacing: 18) {
                 Image(systemName: "iphone.and.arrow.forward")
                     .font(.system(size: 46)).foregroundColor(.cyan)
@@ -56,7 +56,7 @@ struct ContentView: View {
                             .foregroundColor(.gray)
                     }
                     .frame(maxWidth: .infinity).padding(22)
-                    .background(Color.white.opacity(0.06)).cornerRadius(18)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28)).overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.24), lineWidth: 1)).shadow(color: .cyan.opacity(0.10), radius: 24, y: 10)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("УСТРОЙСТВА РЯДОМ").font(.caption.bold()).foregroundColor(.cyan)
@@ -76,7 +76,7 @@ struct ContentView: View {
                                         Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
                                     }
                                 }
-                                .padding(14).background(Color.white.opacity(0.08)).cornerRadius(14)
+                                .padding(14).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.20), lineWidth: 1))
                             }
                         }
                     }
@@ -91,7 +91,7 @@ struct ContentView: View {
                             }
                             ForEach(Array(chatMessages.suffix(40).enumerated()), id: \.offset) { _, message in
                                 Text(message).foregroundColor(.white).frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(10).background(Color.white.opacity(0.08)).cornerRadius(10)
+                                    .padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.16), lineWidth: 1))
                             }
                         }
                     }.frame(maxHeight: 180)
@@ -99,11 +99,11 @@ struct ContentView: View {
                         TextField("Сообщение…", text: $chatDraft).textFieldStyle(.roundedBorder)
                         Button { sendChat() } label: {
                             Image(systemName: "paperplane.fill").padding(11)
-                                .background(Color.cyan).foregroundColor(.black).cornerRadius(10)
+                                .background(LinearGradient(colors: [Color.white.opacity(0.72), Color.cyan], startPoint: .topLeading, endPoint: .bottomTrailing)).foregroundColor(.black).clipShape(RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.48), lineWidth: 1))
                         }.disabled(selectedDevice == nil || chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-                .padding(12).background(Color.white.opacity(0.06)).cornerRadius(16)
+                .padding(14).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24)).overlay(RoundedRectangle(cornerRadius: 24).stroke(LinearGradient(colors: [Color.white.opacity(0.36), Color.cyan.opacity(0.14), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)).shadow(color: .black.opacity(0.24), radius: 24, y: 12)
 
                 Button { pickerPresented = true } label: {
                     Label("Выбрать фотографии", systemImage: "photo.on.rectangle.angled")
@@ -415,7 +415,7 @@ private struct GlassDock: View {
         }
         .padding(7)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
-        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 28).stroke(LinearGradient(colors: [Color.white.opacity(0.62), Color.cyan.opacity(0.24), Color.white.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
         .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
         .padding(.horizontal, 22).padding(.top, 8)
         .background(LinearGradient(colors: [Color.clear, Color(red: 0.03, green: 0.07, blue: 0.13).opacity(0.92)], startPoint: .top, endPoint: .bottom))
