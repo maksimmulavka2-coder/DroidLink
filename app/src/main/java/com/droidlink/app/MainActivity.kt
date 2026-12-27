@@ -547,6 +547,8 @@ private fun DroidLinkHome(
     onSendPhoto: () -> Unit
 ) {
     var showMirrorInfo by remember { mutableStateOf(false) }
+    val displayRefreshRate = ((androidx.compose.ui.platform.LocalContext.current as? ComponentActivity)
+        ?.windowManager?.defaultDisplay?.refreshRate ?: 60f)
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val chatAnchor = remember { BringIntoViewRequester() }
@@ -617,6 +619,13 @@ private fun DroidLinkHome(
                         Icon(Icons.Filled.Send, contentDescription = null)
                         Text("  Отправить фото на iPhone")
                     }
+                }
+            }
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("ТЕСТ ЭКРАНА И КАНАЛА", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Экран Vivo: ${displayRefreshRate.toInt()} Гц (максимальная частота дисплея)", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Проверку FPS передачи запусти на iPhone — она измерит обмен контрольными кадрами и задержку до Vivo.", color = Muted, fontSize = 12.sp)
                 }
             }
             FeatureCard(Icons.Filled.Folder, "Передача файлов", "Приём фото, видео и документов с iPhone по Wi-Fi")
