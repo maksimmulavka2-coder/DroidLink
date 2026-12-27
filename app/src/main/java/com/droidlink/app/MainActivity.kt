@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     private var musicPlaying by mutableStateOf(false)
     private var mediaPlayer: MediaPlayer? = null
     private var musicVisualizer: Visualizer? = null
+    private var remoteMusicActive = false
     private var musicLevel by mutableStateOf(0f)
     private var pendingVisualizerSession = 0
     private val pickMusic = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -254,6 +255,7 @@ class MainActivity : ComponentActivity() {
 
     private fun playSelectedMusic(uri: Uri) {
         try {
+            remoteMusicActive = false
             releaseMusicVisualizer()
             mediaPlayer?.release()
             musicTitle = queryDisplayName(uri) ?: "Аудиофайл"
@@ -319,6 +321,7 @@ class MainActivity : ComponentActivity() {
                     if (!track.exists()) { musicStatus = "На Vivo не найден трек: ${track.name}"; return@runOnUiThread }
                     releaseMusicVisualizer()
                     mediaPlayer?.release()
+                    remoteMusicActive = true
                     musicTitle = track.name
                     musicStatus = "Синхронизация с iPhone…"
                     mediaPlayer = MediaPlayer().apply {
@@ -354,8 +357,17 @@ class MainActivity : ComponentActivity() {
     private fun toggleMusic() {
         val player = mediaPlayer ?: run { musicStatus = "Сначала выбери аудиофайл"; return }
         try {
-            if (player.isPlaying) { player.pause(); musicPlaying = false; musicStatus = "Пауза" }
-            else { player.start(); musicPlaying = true; musicStatus = "Воспроизведение" }
+            val action: Int
+            if (player.isPlaying) {
+                player.pause(); musicPlaying = false; musicStatus = "Пауза"
+                action = 2
+            } else {
+                player.start(); musicPlaying = true; musicStatus = "Синхронное воспроизведение"
+                action = 1
+            }
+            if (remoteMusicActive) {
+                transferServer?.queueOutgoingMusic(action, musicTitle, player.currentPosition.toLong())
+            }
         } catch (_: Exception) { musicStatus = "Плеер ещё загружается" }
     }
 
@@ -819,7 +831,11 @@ private class LocalTransferServer(
     private val onMusicCommand: (Int, String, Long) -> Unit
 ) {
     private val outgoingChat = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    private val outgoingMusic = java.util.concurrent.ConcurrentLinkedQueue<Triple<Int, String, Long>>()
     fun queueOutgoingMessage(message: String) { outgoingChat.add(message.take(2000)) }
+    fun queueOutgoingMusic(action: Int, filename: String, positionMs: Long) {
+        outgoingMusic.add(Triple(action, filename.take(1024), positionMs.coerceAtLeast(0L)))
+    }
     private val running = AtomicBoolean(false)
     @Volatile private var socket: ServerSocket? = null
     private val receivedDir = File(appFilesDir, "received").apply { mkdirs() }
@@ -869,6 +885,20 @@ private class LocalTransferServer(
                             val bytes = msg.toByteArray(StandardCharsets.UTF_8)
                             output.writeInt(bytes.size)
                             output.write(bytes)
+                        }
+                        output.flush()
+                        return
+                    }
+                    5 -> {
+                        val pending = mutableListOf<Triple<Int, String, Long>>()
+                        while (true) { val item = outgoingMusic.poll() ?: break; pending.add(item) }
+                        output.writeInt(pending.size)
+                        pending.forEach { item ->
+                            val name = item.second.toByteArray(StandardCharsets.UTF_8)
+                            output.writeInt(item.first)
+                            output.writeInt(name.size)
+                            output.write(name)
+                            output.writeLong(item.third)
                         }
                         output.flush()
                         return
