@@ -414,6 +414,21 @@ private fun DroidLinkHome(
                 )
             }
             if (selectedPhoto != null) FullScreenPhoto(file = selectedPhoto, onClose = onClosePhoto)
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2B40)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    listOf(Icons.Filled.Home to "Главная", Icons.Filled.Chat to "Чат",
+                        Icons.Filled.PhotoLibrary to "Фото", Icons.Filled.MusicNote to "Музыка").forEachIndexed { index, item ->
+                        Column(Modifier.weight(1f).background(if (index == 0) Cyan.copy(alpha = 0.18f) else Color.Transparent,
+                            RoundedCornerShape(15.dp)).padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(item.first, contentDescription = item.second, tint = if (index == 0) Color.White else Muted)
+                            Text(item.second, color = if (index == 0) Color.White else Muted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
             Text("DroidLink 0.8.0 • Wi-Fi + Bluetooth", color = Muted, fontSize = 11.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
