@@ -27,10 +27,12 @@ struct ContentView: View {
     @State private var pollTask: Task<Void, Never>?
 
     var body: some View {
+        ScrollViewReader { proxy in
         ZStack {
             ZStack { Color(red: 0.025, green: 0.055, blue: 0.105); RadialGradient(colors: [Color.cyan.opacity(0.24), .clear], center: .topLeading, startRadius: 12, endRadius: 520); LinearGradient(colors: [Color.white.opacity(0.07), .clear, Color.blue.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing) }.ignoresSafeArea()
             ScrollView(.vertical) {
             VStack(spacing: 18) {
+                Color.clear.frame(height: 1).id("home-section")
                 Image(systemName: "iphone.and.arrow.forward")
                     .font(.system(size: 46)).foregroundColor(.cyan)
                 Text("DroidLink").font(.largeTitle.bold()).foregroundColor(.white)
@@ -126,7 +128,8 @@ struct ContentView: View {
                         }.disabled(selectedDevice == nil || chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-                .padding(14).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24)).overlay(RoundedRectangle(cornerRadius: 24).stroke(LinearGradient(colors: [Color.white.opacity(0.36), Color.cyan.opacity(0.14), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)).shadow(color: .black.opacity(0.24), radius: 24, y: 12)
+                 .padding(14).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24)).overlay(RoundedRectangle(cornerRadius: 24).stroke(LinearGradient(colors: [Color.white.opacity(0.36), Color.cyan.opacity(0.14), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)).shadow(color: .black.opacity(0.24), radius: 24, y: 12)
+                .id("chat-section")
 
                 Button { pickerPresented = true } label: {
                     Label("Выбрать фотографии", systemImage: "photo.on.rectangle.angled")
@@ -135,6 +138,7 @@ struct ContentView: View {
                         .foregroundColor(.black).cornerRadius(14)
                 }
                 .disabled(selectedDevice == nil || busy)
+                .id("photo-section")
 
                 Text(status).font(.footnote).foregroundColor(.white.opacity(0.85))
                     .multilineTextAlignment(.center)
@@ -144,7 +148,12 @@ struct ContentView: View {
             }
             .padding(22)
             }
-            .safeAreaInset(edge: .bottom) { GlassDock() }
+            .safeAreaInset(edge: .bottom) {
+                GlassDock(onSelect: { index in
+                    let ids = ["home-section", "chat-section", "photo-section", "home-section"]
+                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(ids[index], anchor: .center) }
+                })
+            }
         }
         .onAppear {
             startDiscovery()
@@ -159,6 +168,7 @@ struct ContentView: View {
             PhotoPicker { images in
                 Task { await send(images: images) }
             }
+        }
         }
     }
 
@@ -423,6 +433,7 @@ struct PhotoPicker: UIViewControllerRepresentable {
 }
 
 private struct GlassDock: View {
+    let onSelect: (Int) -> Void
     @State private var selected = 0
     private let items: [(String, String)] = [
         ("house.fill", "Главная"),
@@ -433,7 +444,7 @@ private struct GlassDock: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(items.indices, id: \.self) { index in
-                Button { selected = index } label: {
+                Button { selected = index; onSelect(index) } label: {
                     VStack(spacing: 5) {
                         Image(systemName: items[index].0).font(.system(size: 18, weight: .semibold))
                         Text(items[index].1).font(.system(size: 10, weight: .medium))
