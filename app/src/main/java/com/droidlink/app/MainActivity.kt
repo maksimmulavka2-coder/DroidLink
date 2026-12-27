@@ -4,9 +4,12 @@ import android.os.Bundle
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
@@ -237,10 +240,12 @@ class MainActivity : ComponentActivity() {
             val server = LocalTransferServer(filesDir,
                 onMessage = { message -> runOnUiThread {
                     transferMessage = message
-                    if (message.startsWith("Получен файл:")) refreshReceivedFiles()
+                    if (message.startsWith("iPhone подключён:")) connectionStatus = "Подключено: iPhone"
+                    if (message.startsWith("Получен файл:") || message.startsWith("Фото сохранено") || message.startsWith("Видео сохранено")) refreshReceivedFiles()
                 } },
                 onChat = { message -> runOnUiThread { appendChatMessage("iPhone: $message") } },
-                onMusicCommand = { action, filename, position -> applyRemoteMusicCommand(action, filename, position) }
+                onMusicCommand = { action, filename, position -> applyRemoteMusicCommand(action, filename, position) },
+                onFileReceived = { file -> publishReceivedFileToGallery(file) }
             )
             // Bind the port BEFORE showing a ready state. Previously the UI displayed
             // an address while the background thread might still be failing to bind.
@@ -423,6 +428,40 @@ class MainActivity : ComponentActivity() {
         chatMessages.forEach { array.put(it) }
         getSharedPreferences("droidlink_chat", MODE_PRIVATE).edit()
             .putString("messages", array.toString()).apply()
+    }
+
+    private fun publishReceivedFileToGallery(file: File): String {
+        val extension = file.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+        val collection = when {
+            mime?.startsWith("image/") == true -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            mime?.startsWith("video/") == true -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else -> return "Получен файл: ${file.name} (внутри DroidLink)"
+        }
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            return "Получен файл: ${file.name} (внутри DroidLink)"
+        }
+        val folder = if (mime.startsWith("image/")) "Pictures/DroidLink" else "Movies/DroidLink"
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(collection, values)
+            ?: throw IllegalStateException("Android не создал запись в галерее")
+        try {
+            contentResolver.openOutputStream(uri, "w")?.use { output ->
+                file.inputStream().buffered().use { input -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Не удалось записать файл в галерею")
+            val complete = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            contentResolver.update(uri, complete, null, null)
+            return if (mime.startsWith("image/")) "Фото сохранено в галерею: ${file.name}"
+                   else "Видео сохранено в галерею: ${file.name}"
+        } catch (error: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw error
+        }
     }
 
     private fun refreshReceivedFiles() {
@@ -893,7 +932,8 @@ private class LocalTransferServer(
     private val appFilesDir: File,
     private val onMessage: (String) -> Unit,
     private val onChat: (String) -> Unit,
-    private val onMusicCommand: (Int, String, Long) -> Unit
+    private val onMusicCommand: (Int, String, Long) -> Unit,
+    private val onFileReceived: (File) -> String
 ) {
     private val outgoingChat = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val outgoingMusic = java.util.concurrent.ConcurrentLinkedQueue<Triple<Int, String, Long>>()
@@ -971,6 +1011,12 @@ private class LocalTransferServer(
                         output.flush()
                         return
                     }
+                    8 -> {
+                        output.writeInt(0x4F4B4159)
+                        output.flush()
+                        onMessage("iPhone подключён: ${connection.inetAddress.hostAddress}")
+                        return
+                    }
                     7 -> {
                         val frameId = input.readInt()
                         output.writeInt(frameId)
@@ -1031,7 +1077,7 @@ private class LocalTransferServer(
                             remaining -= amount
                         }
                     }
-                    onMessage("Получен файл: ${outFile.name}")
+                    onMessage(onFileReceived(outFile))
                 }
                 output.writeInt(0x4F4B4159)
                 output.flush()
