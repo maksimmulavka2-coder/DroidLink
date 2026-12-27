@@ -369,8 +369,8 @@ struct ContentView: View {
             return false
         }
         guard !files.isEmpty else {
-            status = "Фотографии не выбраны."
-            return
+            status = "Файлы не выбраны."
+            return false
         }
         busy = true
         defer { busy = false }
