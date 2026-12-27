@@ -585,7 +585,7 @@ private fun DroidLinkHome(
             ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto, onOpenVideo = onOpenVideo,
                 modifier = Modifier.bringIntoViewRequester(photoAnchor))
             MusicPanel(title = musicTitle, status = musicStatus, playing = musicPlaying,
-                onPick = onPickMusic, onToggle = onToggleMusic,
+                onPick = onPickMusic, onToggle = onToggleMusic, musicLevel = musicLevel,
                 modifier = Modifier.bringIntoViewRequester(musicAnchor))
             Card(modifier = Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(22.dp)).border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
