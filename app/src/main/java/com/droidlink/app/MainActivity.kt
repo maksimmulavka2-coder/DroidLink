@@ -2,6 +2,9 @@ package com.droidlink.app
 
 import android.os.Bundle
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
@@ -9,6 +12,7 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -63,10 +67,15 @@ class MainActivity : ComponentActivity() {
     private val chatMessages = mutableStateListOf<String>()
     private var chatDraft by mutableStateOf("")
     private var selectedPhoto by mutableStateOf<File?>(null)
+    private var bluetoothStatus by mutableStateOf("Передача через системное меню Android")
+    private val pickFileForBluetooth = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) shareFileOverBluetooth(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshReceivedFiles()
+        handleIncomingShare(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Cyan, background = Navy, surface = Panel,
@@ -85,9 +94,92 @@ class MainActivity : ComponentActivity() {
                     onOpenPhoto = { selectedPhoto = it },
                     onClosePhoto = { selectedPhoto = null },
                     onStart = { startWifiConnection() },
-                    onStop = { stopWifiConnection() }
+                    onStop = { stopWifiConnection() },
+                    bluetoothStatus = bluetoothStatus,
+                    onSendBluetoothFile = { pickFileForBluetooth.launch(arrayOf("*/*")) }
                 )
             }
+        }
+    }
+
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShare(intent)
+    }
+
+    private fun handleIncomingShare(intent: Intent?) {
+        if (intent == null) return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val uri = if (android.os.Build.VERSION.SDK_INT >= 33)
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+                listOfNotNull(uri)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                if (android.os.Build.VERSION.SDK_INT >= 33)
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) ?: arrayListOf()
+                else @Suppress("DEPRECATION") (intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: arrayListOf())
+            }
+            else -> emptyList()
+        }
+        if (uris.isEmpty()) return
+        Thread {
+            var count = 0
+            uris.forEach { uri ->
+                try {
+                    val name = queryDisplayName(uri) ?: "bluetooth_${System.currentTimeMillis()}.bin"
+                    val safe = name.replace(Regex("[^a-zA-Z0-9А-Яа-я._ -]"), "_").take(100)
+                    val target = uniqueReceivedFile(safe)
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().buffered().use { output -> input.copyTo(output) }
+                    }
+                    count++
+                } catch (_: Exception) { }
+            }
+            runOnUiThread {
+                refreshReceivedFiles()
+                bluetoothStatus = if (count > 0) "Принято файлов: $count" else "Не удалось принять файл"
+                transferMessage = bluetoothStatus
+            }
+        }.start()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    private fun uniqueReceivedFile(name: String): File {
+        val dir = File(filesDir, "received").apply { mkdirs() }
+        var target = File(dir, name)
+        if (!target.exists()) return target
+        val base = name.substringBeforeLast(".", name)
+        val ext = name.substringAfterLast(".", "")
+        var i = 1
+        do {
+            target = File(dir, if (ext.isBlank()) "$base-$i" else "$base-$i.$ext")
+            i++
+        } while (target.exists())
+        return target
+    }
+
+    private fun shareFileOverBluetooth(uri: Uri) {
+        try {
+            val mime = contentResolver.getType(uri) ?: "*/*"
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newUri(contentResolver, "DroidLink file", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "Отправить через Bluetooth или другое приложение"))
+            bluetoothStatus = "Выбери Bluetooth и затем Philips Xenium E218."
+        } catch (e: Exception) {
+            bluetoothStatus = "Не удалось открыть отправку: ${e.localizedMessage}"
         }
     }
 
@@ -220,7 +312,9 @@ private fun DroidLinkHome(
     onOpenPhoto: (File) -> Unit,
     onClosePhoto: () -> Unit,
     onStart: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    bluetoothStatus: String,
+    onSendBluetoothFile: () -> Unit
 ) {
     var showMirrorInfo by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = Navy) {
@@ -278,6 +372,20 @@ private fun DroidLinkHome(
 
             Text("ВОЗМОЖНОСТИ", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             FeatureCard(Icons.Filled.Folder, "Передача файлов", "Приём фото, видео и документов с iPhone по Wi-Fi")
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = Cyan)
+                        Text("Bluetooth Legacy", modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Отправка на Philips Xenium E218 через системный Bluetooth Android. Входящие файлы, отправленные на DroidLink, сохраняются в галерею файлов.", color = Muted, fontSize = 12.sp)
+                    Button(onClick = onSendBluetoothFile, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Send, contentDescription = null)
+                        Text("  Выбрать файл и отправить")
+                    }
+                    Text(bluetoothStatus, color = Cyan, fontSize = 12.sp)
+                }
+            }
             ChatPanel(messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange, onSend = onSendChat)
             ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto)
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
@@ -293,7 +401,7 @@ private fun DroidLinkHome(
             FeatureCard(Icons.Filled.LocationSearching, "Найти iPhone", "Для звукового поиска используй Apple «Локатор»")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SmallFeature(Icons.Filled.Wifi, "Wi-Fi")
-                SmallFeature(Icons.Filled.BluetoothDisabled, "Без Bluetooth")
+                SmallFeature(Icons.Filled.Bluetooth, "Bluetooth")
             }
             Text("Передача работает в пределах одной локальной Wi-Fi сети. Это не удалённое управление iPhone.",
                 color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -306,7 +414,7 @@ private fun DroidLinkHome(
                 )
             }
             if (selectedPhoto != null) FullScreenPhoto(file = selectedPhoto, onClose = onClosePhoto)
-            Text("DroidLink 0.7.0 • Native Wi-Fi", color = Muted, fontSize = 11.sp,
+            Text("DroidLink 0.8.0 • Wi-Fi + Bluetooth", color = Muted, fontSize = 11.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
