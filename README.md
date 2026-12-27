@@ -1,10 +1,18 @@
-# DroidLink
+# DroidLink 0.6.0
 
-Android and iOS companion app for local Wi-Fi photo transfer.
+Native Android ↔ iPhone companion app for local Wi-Fi.
 
-- Android: Kotlin + Jetpack Compose; receives files and displays received photos full-screen.
-- iOS: SwiftUI companion for iOS 15+; selects photos with the system picker and sends them to Android over Wi-Fi.
-- Android APK and unsigned iOS IPA are built by separate GitHub Actions workflows.
+## Current features
+- Local network device discovery with Bonjour / DNS-SD.
+- Direct TCP transfer without Safari or browser pages.
+- iPhone to Android photo transfer.
+- Local two-way text chat while both apps are open.
+- Android received-photo gallery and full-screen viewer.
 
-The IPA is unsigned. Installation requires a compatible method. Live screen mirroring is not implemented yet.
-Android to iPhone connectivity platform
+## Current limitations
+- Chat history is currently in app memory and is not synchronized to cloud.
+- Generic document/video sending, clipboard sync, and screen mirroring are not implemented yet.
+- The iOS IPA is unsigned and requires a compatible installation/signing method.
+- Both phones must be on the same local Wi-Fi network, and DroidLink must remain open.
+
+Android APK and unsigned iOS IPA are built by separate GitHub Actions workflows.
