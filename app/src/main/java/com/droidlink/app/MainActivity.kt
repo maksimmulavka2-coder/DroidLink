@@ -304,7 +304,13 @@ class MainActivity : ComponentActivity() {
     private fun applyRemoteMusicCommand(action: Int, filename: String, positionMs: Long) {
         runOnUiThread {
             try {
-                val track = File(File(filesDir, "received"), filename.substringAfterLast("/"))
+                val receivedDir = File(filesDir, "received")
+                val requestedName = filename.substringAfterLast("/")
+                val base = requestedName.substringBeforeLast(".", requestedName)
+                val ext = requestedName.substringAfterLast(".", "")
+                val track = receivedDir.listFiles()?.filter { file ->
+                    file.name == requestedName || (file.name.startsWith("$base-") && (ext.isEmpty() || file.extension.equals(ext, true)))
+                }?.maxByOrNull { it.lastModified() } ?: File(receivedDir, requestedName)
                 if (action == 1) {
                     if (!track.exists()) { musicStatus = "На Vivo не найден трек: ${track.name}"; return@runOnUiThread }
                     releaseMusicVisualizer()
