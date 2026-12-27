@@ -94,6 +94,9 @@ class MainActivity : ComponentActivity() {
     private val pickMusic = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) playSelectedMusic(uri)
     }
+    private val pickPhotoToSend = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sendPhotoToIPhone(uri)
+    }
     private val requestAudioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) attachMusicVisualizer(pendingVisualizerSession)
         else musicStatus = "Музыка играет; для эквалайзера нужно разрешение на запись звука"
@@ -134,7 +137,8 @@ class MainActivity : ComponentActivity() {
                     musicStatus = musicStatus, musicTitle = musicTitle, musicPlaying = musicPlaying,
                     onPickMusic = { pickMusic.launch(arrayOf("audio/*")) },
                     onToggleMusic = { toggleMusic() },
-                    musicLevel = musicLevel
+                    musicLevel = musicLevel,
+                    onSendPhoto = { pickPhotoToSend.launch(arrayOf("image/*")) }
                 )
             }
         }
@@ -252,6 +256,26 @@ class MainActivity : ComponentActivity() {
             connectionStatus = "Ошибка запуска сервера"
             transferMessage = e.localizedMessage ?: "Не удалось открыть порт 8765."
         }
+    }
+
+    private fun sendPhotoToIPhone(uri: Uri) {
+        if (!serverActive) { transferMessage = "Сначала включи Wi-Fi-подключение."; return }
+        Thread {
+            try {
+                val name = (queryDisplayName(uri) ?: "DroidLink-photo.jpg")
+                    .replace(Regex("[^a-zA-Z0-9А-Яа-я._ -]"), "_").take(100)
+                val tempDir = File(filesDir, "outgoing").apply { mkdirs() }
+                val file = File(tempDir, "${System.currentTimeMillis()}-$name")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    file.outputStream().buffered().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Не удалось прочитать фото")
+                require(file.length() in 1..(20L * 1024L * 1024L)) { "Фото должно быть меньше 20 МБ" }
+                transferServer?.queueOutgoingPhoto(file)
+                runOnUiThread { transferMessage = "Фото в очереди. Открой DroidLink на iPhone для получения." }
+            } catch (e: Exception) {
+                runOnUiThread { transferMessage = "Не удалось подготовить фото: ${e.localizedMessage}" }
+            }
+        }.start()
     }
 
     private fun playSelectedMusic(uri: Uri) {
@@ -519,7 +543,8 @@ private fun DroidLinkHome(
     musicPlaying: Boolean,
     onPickMusic: () -> Unit,
     onToggleMusic: () -> Unit,
-    musicLevel: Float
+    musicLevel: Float,
+    onSendPhoto: () -> Unit
 ) {
     var showMirrorInfo by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -581,6 +606,19 @@ private fun DroidLinkHome(
             }
 
             Text("ВОЗМОЖНОСТИ", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Cyan)
+                        Text("Отправка фото на iPhone", modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Выбери изображение — оно появится в DroidLink на iPhone.", color = Muted, fontSize = 12.sp)
+                    Button(onClick = onSendPhoto, modifier = Modifier.fillMaxWidth(), enabled = serverActive) {
+                        Icon(Icons.Filled.Send, contentDescription = null)
+                        Text("  Отправить фото на iPhone")
+                    }
+                }
+            }
             FeatureCard(Icons.Filled.Folder, "Передача файлов", "Приём фото, видео и документов с iPhone по Wi-Fi")
             Card(modifier = Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(22.dp)).border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.34f), Cyan.copy(alpha = 0.14f), Color.White.copy(alpha = 0.05f))), RoundedCornerShape(22.dp)), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -835,7 +873,9 @@ private class LocalTransferServer(
 ) {
     private val outgoingChat = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val outgoingMusic = java.util.concurrent.ConcurrentLinkedQueue<Triple<Int, String, Long>>()
+    private val outgoingPhotos = java.util.concurrent.ConcurrentLinkedQueue<File>()
     fun queueOutgoingMessage(message: String) { outgoingChat.add(message.take(2000)) }
+    fun queueOutgoingPhoto(file: File) { if (file.exists() && file.length() in 1..(20L * 1024L * 1024L)) outgoingPhotos.add(file) }
     fun queueOutgoingMusic(action: Int, filename: String, positionMs: Long) {
         outgoingMusic.add(Triple(action, filename.take(1024), positionMs.coerceAtLeast(0L)))
     }
@@ -889,6 +929,27 @@ private class LocalTransferServer(
                             output.writeInt(bytes.size)
                             output.write(bytes)
                         }
+                        output.flush()
+                        return
+                    }
+                    6 -> {
+                        val pending = mutableListOf<File>()
+                        while (true) { val item = outgoingPhotos.poll() ?: break; pending.add(item) }
+                        output.writeInt(pending.size)
+                        pending.forEach { file ->
+                            val name = file.name.substringAfter('-', file.name).toByteArray(StandardCharsets.UTF_8)
+                            output.writeInt(name.size)
+                            output.write(name)
+                            output.writeLong(file.length())
+                            file.inputStream().buffered().use { it.copyTo(output) }
+                            file.delete()
+                        }
+                        output.flush()
+                        return
+                    }
+                    7 -> {
+                        val frameId = input.readInt()
+                        output.writeInt(frameId)
                         output.flush()
                         return
                     }
