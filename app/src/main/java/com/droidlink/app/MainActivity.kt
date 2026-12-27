@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
             serverActive = true
             advertiseOnWifi()
             connectionStatus = "Ожидание iPhone"
-            transferMessage = "Открой DroidLink на iPhone — Vivo появится автоматически."
+            transferMessage = "IP Vivo: $ip\nАвтопоиск включён. Если телефон не появится, введи этот адрес на iPhone: $ip"
         } catch (e: Exception) {
             transferServer = null
             serverActive = false
@@ -242,14 +242,30 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun findWifiIpv4(): String? {
-        return try {
+        // On hotspot hosts mobile data may be the active network, so inspect
+        // Wi-Fi/AP interfaces if ConnectivityManager does not expose the AP IP.
+        try {
             val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val network = manager.activeNetwork ?: return null
-            val capabilities = manager.getNetworkCapabilities(network) ?: return null
-            if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
-            val properties = manager.getLinkProperties(network) ?: return null
-            properties.linkAddresses
-                .mapNotNull { it.address as? Inet4Address }
+            val network = manager.activeNetwork
+            val properties = network?.let { manager.getLinkProperties(it) }
+            val activeAddress = properties?.linkAddresses
+                ?.mapNotNull { it.address as? Inet4Address }
+                ?.firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                ?.hostAddress
+            if (activeAddress != null) return activeAddress
+        } catch (_: Exception) { }
+        return try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            val preferred = interfaces.sortedBy {
+                when (it.name.lowercase()) {
+                    "wlan0" -> 0
+                    "ap0", "swlan0", "softap0" -> 1
+                    else -> 2
+                }
+            }
+            preferred.asSequence().filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList().asSequence() }
+                .filterIsInstance<Inet4Address>()
                 .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
                 ?.hostAddress
         } catch (_: Exception) { null }
