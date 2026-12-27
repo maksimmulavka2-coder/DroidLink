@@ -273,7 +273,7 @@ struct ContentView: View {
     }
 
     private func receiveExact(_ length: Int, on connection: NWConnection) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
             connection.receive(minimumIncompleteLength: length, maximumLength: length) { data, _, _, error in
                 if let error { continuation.resume(throwing: error) }
                 else if let data, data.count == length { continuation.resume(returning: data) }
@@ -298,7 +298,7 @@ struct ContentView: View {
     }
 
     private func sendData(_ data: Data, on connection: NWConnection) async throws {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
                 if let error { continuation.resume(throwing: error) }
                 else { continuation.resume(returning: ()) }
@@ -307,7 +307,7 @@ struct ContentView: View {
     }
 
     private func receiveData(on connection: NWConnection) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
             connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { data, _, _, error in
                 if let error { continuation.resume(throwing: error) }
                 else if let data { continuation.resume(returning: data) }
