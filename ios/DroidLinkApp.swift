@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import Network
 import AVFoundation
 import Combine
+import Photos
 
 @main
 struct DroidLinkApp: App {
@@ -38,6 +39,7 @@ struct ContentView: View {
     @State private var receivedPhotoStatus = "Фото от Vivo появятся здесь"
     @State private var fpsTestResult = "Тест ещё не запускался"
     @State private var fpsTesting = false
+    @State private var connectionCheckID: String?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -63,6 +65,8 @@ struct ContentView: View {
                     .disabled(busy)
                 }
                 .padding(.horizontal, 4)
+                Text(status).font(.caption).foregroundColor(status.localizedCaseInsensitiveContains("подключ") ? .green : .white.opacity(0.72))
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("ПОДКЛЮЧЕНИЕ ПО АДРЕСУ").font(.caption.bold()).foregroundColor(.cyan)
@@ -100,8 +104,7 @@ struct ContentView: View {
                         Text("УСТРОЙСТВА РЯДОМ").font(.caption.bold()).foregroundColor(.cyan)
                         ForEach(devices) { device in
                             Button {
-                                selectedDevice = device
-                                status = "Выбрано: \(device.name)"
+                                verifyDeviceConnection(device)
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "iphone.gen3").font(.title2).foregroundColor(.cyan)
@@ -352,21 +355,37 @@ struct ContentView: View {
             return
         }
         let endpoint = NWEndpoint.hostPort(host: .ipv4(address), port: 8765)
-        let device = DiscoveredDevice(id: "manual-\(host)", name: "Vivo (\(host))", endpoint: endpoint)
-        status = "Проверяю TCP-соединение с Vivo…"
+        verifyDeviceConnection(DiscoveredDevice(id: "manual-\(host)", name: "Vivo (\(host))", endpoint: endpoint))
+    }
+
+    private func verifyDeviceConnection(_ device: DiscoveredDevice) {
+        guard connectionCheckID != device.id else { return }
+        connectionCheckID = device.id
+        status = "Проверяю связь с \(device.name)…"
         Task {
-            let connection = NWConnection(to: endpoint, using: .tcp)
+            let connection = NWConnection(to: device.endpoint, using: .tcp)
             do {
                 try await startConnection(connection)
+                var packet = Data()
+                packet.appendBE(Int32(bitPattern: 0x444C4E4B))
+                packet.appendBE(Int32(8))
+                try await sendData(packet, on: connection)
+                let reply = try await receiveExact(4, on: connection)
                 connection.cancel()
+                guard reply.readInt32BE() == 0x4F4B4159 else {
+                    throw NSError(domain: "DroidLink", code: 8, userInfo: [NSLocalizedDescriptionKey: "Vivo не подтвердил подключение"])
+                }
                 await MainActor.run {
                     selectedDevice = device
-                    status = "Подключение к Vivo \(host):8765 успешно. Можно отправлять файлы и сообщения."
+                    connectionCheckID = nil
+                    status = "Подключено к \(device.name). Передача фото и чата доступна."
                 }
             } catch {
                 connection.cancel()
                 await MainActor.run {
-                    status = "Не удалось подключиться к \(host):8765 — \(error.localizedDescription). Проверь IP на Vivo и включённый сервер."
+                    connectionCheckID = nil
+                    if selectedDevice?.id == device.id { selectedDevice = nil }
+                    status = "Нет связи с \(device.name): \(error.localizedDescription)"
                 }
             }
         }
@@ -386,10 +405,10 @@ struct ContentView: View {
             DispatchQueue.main.async {
                 self.devices = found
                 if found.isEmpty {
+                    self.selectedDevice = nil
                     self.status = "Устройства не найдены. Проверь Wi‑Fi и сервер на Vivo."
                 } else if self.selectedDevice == nil || !found.contains(where: { $0.id == self.selectedDevice?.id }) {
-                    self.selectedDevice = found.first
-                    self.status = "Найдено: \(found.first!.name)"
+                    self.verifyDeviceConnection(found[0])
                 }
             }
         }
@@ -555,6 +574,30 @@ struct ContentView: View {
         }
     }
 
+    private func saveImageToPhotos(_ data: Data) async throws {
+        var authorization = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if authorization == .notDetermined {
+            authorization = await withCheckedContinuation { continuation in
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { result in
+                    continuation.resume(returning: result)
+                }
+            }
+        }
+        guard authorization == .authorized else {
+            throw NSError(domain: "DroidLink", code: 21,
+                          userInfo: [NSLocalizedDescriptionKey: "Нет разрешения на добавление фото в приложение «Фото». Разреши доступ в настройках iPhone."])
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            PHPhotoLibrary.shared().performChanges({
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, data: data, options: nil)
+            }) { success, error in
+                if success { continuation.resume(returning: ()) }
+                else { continuation.resume(throwing: error ?? NSError(domain: "DroidLink", code: 22)) }
+            }
+        }
+    }
+
     private func pollQueuedPhotos() async {
         guard let device = selectedDevice else { return }
         let connection = NWConnection(to: device.endpoint, using: .tcp)
@@ -583,6 +626,7 @@ struct ContentView: View {
                 let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 let destination = docs.appendingPathComponent("Vivo-\(safeName)")
                 try photoData.write(to: destination, options: .atomic)
+                try await saveImageToPhotos(photoData)
                 savedNames.append(destination.lastPathComponent)
             }
             connection.cancel()
@@ -591,6 +635,7 @@ struct ContentView: View {
             }
         } catch {
             connection.cancel()
+            await MainActor.run { receivedPhotoStatus = "Фото не сохранено в «Фото»: \(error.localizedDescription)" }
         }
     }
 
