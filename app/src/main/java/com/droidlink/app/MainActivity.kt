@@ -241,11 +241,14 @@ class MainActivity : ComponentActivity() {
                 onMessage = { message -> runOnUiThread {
                     transferMessage = message
                     if (message.startsWith("iPhone подключён:")) connectionStatus = "Подключено: iPhone"
-                    if (message.startsWith("Получен файл:") || message.startsWith("Фото сохранено") || message.startsWith("Видео сохранено")) refreshReceivedFiles()
+                    if (message.startsWith("Получен файл:") || message.startsWith("Файл принят") || message.startsWith("Фото сохранено") || message.startsWith("Видео сохранено")) refreshReceivedFiles()
                 } },
                 onChat = { message -> runOnUiThread { appendChatMessage("iPhone: $message") } },
                 onMusicCommand = { action, filename, position -> applyRemoteMusicCommand(action, filename, position) },
-                onFileReceived = { file -> publishReceivedFileToGallery(file) }
+                onFileReceived = { file ->
+                    try { publishReceivedFileToGallery(file) }
+                    catch (error: Exception) { "Файл принят в DroidLink, но не добавлен в галерею: ${error.localizedMessage}" }
+                }
             )
             // Bind the port BEFORE showing a ready state. Previously the UI displayed
             // an address while the background thread might still be failing to bind.
