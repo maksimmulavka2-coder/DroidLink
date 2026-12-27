@@ -26,7 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cable
-import androidx.compose.material.icons.filled.Disc
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
                             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Filled.Disc, contentDescription = null, tint = Accent)
+                                        Icon(Icons.Filled.Storage, contentDescription = null, tint = Accent)
                                         Text(" Образы систем", fontWeight = FontWeight.SemiBold)
                                     }
                                     Text("Можно добавить ISO/IMG в каталог. Это пока только список файлов: приложение ещё не запускает произвольные ISO.", color = Muted, fontSize = 12.sp)
