@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var devices: [DiscoveredDevice] = []
     @State private var selectedDevice: DiscoveredDevice?
     @State private var pickerPresented = false
+    @State private var videoPickerPresented = false
     @State private var status = "Ищем устройства DroidLink в этой Wi-Fi сети…"
     @State private var busy = false
     @State private var browser: NWBrowser?
@@ -145,6 +146,13 @@ struct ContentView: View {
                         .foregroundColor(.black).cornerRadius(14)
                 }
                 .disabled(selectedDevice == nil || busy)
+                Button { videoPickerPresented = true } label: {
+                    Label("Отправить видео на Vivo", systemImage: "video")
+                        .frame(maxWidth: .infinity).padding()
+                        .background(selectedDevice == nil || busy ? Color.gray : Color.white.opacity(0.18))
+                        .foregroundColor(.white).cornerRadius(14)
+                }
+                .disabled(selectedDevice == nil || busy)
                 .id("photo-section")
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -201,7 +209,29 @@ struct ContentView: View {
         }
         .sheet(isPresented: $pickerPresented) {
             PhotoPicker { images in
-                Task { await send(images: images) }
+                Task { await send(files: images) }
+            }
+        }
+        .fileImporter(isPresented: $videoPickerPresented, allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                    let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+                    guard size > 0 && size <= 100 * 1024 * 1024 else {
+                        status = "Видео должно быть меньше 100 МБ."
+                        return
+                    }
+                    let data = try Data(contentsOf: url)
+                    Task { await send(files: [(url.lastPathComponent, data)]) }
+                } catch {
+                    status = "Не удалось прочитать видео: " + error.localizedDescription
+                }
+            case .failure(let error):
+                status = "Не удалось выбрать видео: " + error.localizedDescription
             }
         }
         .fileImporter(isPresented: $musicPickerPresented, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
@@ -297,12 +327,12 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func send(images: [(String, Data)]) async {
+    private func send(files: [(String, Data)]) async {
         guard let device = selectedDevice else {
             status = "Сначала выбери Android-устройство."
             return
         }
-        guard !images.isEmpty else {
+        guard !files.isEmpty else {
             status = "Фотографии не выбраны."
             return
         }
@@ -315,10 +345,10 @@ struct ContentView: View {
             var header = Data()
             header.appendBE(Int32(bitPattern: 0x444C4E4B))
             header.appendBE(Int32(1))
-            header.appendBE(Int32(images.count))
+            header.appendBE(Int32(files.count))
             try await sendData(header, on: connection)
 
-            for (index, item) in images.enumerated() {
+            for (index, item) in files.enumerated() {
                 let nameData = Data(item.0.utf8)
                 var metadata = Data()
                 metadata.appendBE(Int32(nameData.count))
@@ -326,7 +356,7 @@ struct ContentView: View {
                 metadata.appendBE(Int64(item.1.count))
                 try await sendData(metadata, on: connection)
                 try await sendData(item.1, on: connection)
-                status = "Отправлено \(index + 1) из \(images.count): \(item.0)"
+                status = "Отправлено \(index + 1) из \(files.count): \(item.0)"
             }
 
             let reply = try await receiveData(on: connection)
