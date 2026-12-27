@@ -463,6 +463,58 @@ struct ContentView: View {
         }
     }
 
+    private func applyAndroidMusicCommand(_ action: Int, filename: String, positionMs: Int64) {
+        guard let player = musicPlayer else {
+            musicStatus = "Сначала выбери трек на iPhone для совместного воспроизведения"
+            return
+        }
+        if action == 1 {
+            player.currentTime = Double(positionMs) / 1000.0
+            player.play()
+            musicPlaying = true
+            musicStatus = "Воспроизведение запущено с Vivo"
+        } else if action == 2 {
+            player.pause()
+            musicPlaying = false
+            musicStatus = "Пауза включена с Vivo"
+        } else if action == 3 {
+            player.currentTime = Double(positionMs) / 1000.0
+        }
+    }
+
+    private func pollMusicControl() async {
+        guard let device = selectedDevice else { return }
+        let connection = NWConnection(to: device.endpoint, using: .tcp)
+        do {
+            try await startConnection(connection)
+            var packet = Data()
+            packet.appendBE(Int32(bitPattern: 0x444C4E4B))
+            packet.appendBE(Int32(5))
+            try await sendData(packet, on: connection)
+            let countData = try await receiveExact(4, on: connection)
+            let count = Int(countData.readInt32BE() ?? 0)
+            if count > 0 && count <= 20 {
+                for _ in 0..<count {
+                    let actionData = try await receiveExact(4, on: connection)
+                    let action = Int(actionData.readInt32BE() ?? 0)
+                    let lengthData = try await receiveExact(4, on: connection)
+                    let length = Int(lengthData.readInt32BE() ?? 0)
+                    guard length > 0 && length <= 1024 else { break }
+                    let nameData = try await receiveExact(length, on: connection)
+                    let filename = String(data: nameData, encoding: .utf8) ?? ""
+                    let positionData = try await receiveExact(8, on: connection)
+                    let position = positionData.readInt64BE() ?? 0
+                    await MainActor.run {
+                        applyAndroidMusicCommand(action, filename: filename, positionMs: position)
+                    }
+                }
+            }
+            connection.cancel()
+        } catch {
+            connection.cancel()
+        }
+    }
+
     private func pollLoop() async {
         while !Task.isCancelled {
             if let device = selectedDevice {
@@ -491,6 +543,7 @@ struct ContentView: View {
                     // Retry after a temporary Wi-Fi interruption.
                 }
             }
+            await pollMusicControl()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
     }
