@@ -12,6 +12,7 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
+import android.media.audiofx.Visualizer
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -84,6 +85,8 @@ class MainActivity : ComponentActivity() {
     private var musicTitle by mutableStateOf("Музыка не выбрана")
     private var musicPlaying by mutableStateOf(false)
     private var mediaPlayer: MediaPlayer? = null
+    private var musicVisualizer: Visualizer? = null
+    private var musicLevel by mutableStateOf(0f)
     private val pickMusic = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) playSelectedMusic(uri)
     }
@@ -121,7 +124,8 @@ class MainActivity : ComponentActivity() {
                     onSendBluetoothFile = { pickFileForBluetooth.launch(arrayOf("*/*")) },
                     musicStatus = musicStatus, musicTitle = musicTitle, musicPlaying = musicPlaying,
                     onPickMusic = { pickMusic.launch(arrayOf("audio/*")) },
-                    onToggleMusic = { toggleMusic() }
+                    onToggleMusic = { toggleMusic() },
+                    musicLevel = musicLevel
                 )
             }
         }
@@ -222,7 +226,8 @@ class MainActivity : ComponentActivity() {
                     transferMessage = message
                     if (message.startsWith("Получен файл:")) refreshReceivedFiles()
                 } },
-                onChat = { message -> runOnUiThread { appendChatMessage("iPhone: $message") } }
+                onChat = { message -> runOnUiThread { appendChatMessage("iPhone: $message") } },
+                onMusicCommand = { action, filename, position -> applyRemoteMusicCommand(action, filename, position) }
             )
             // Bind the port BEFORE showing a ready state. Previously the UI displayed
             // an address while the background thread might still be failing to bind.
@@ -242,17 +247,89 @@ class MainActivity : ComponentActivity() {
 
     private fun playSelectedMusic(uri: Uri) {
         try {
+            releaseMusicVisualizer()
             mediaPlayer?.release()
             musicTitle = queryDisplayName(uri) ?: "Аудиофайл"
             musicStatus = "Загрузка трека…"
             mediaPlayer = MediaPlayer().apply {
                 setDataSource(this@MainActivity, uri)
-                setOnPreparedListener { player -> player.start(); musicPlaying = true; musicStatus = "Воспроизведение" }
+                setOnPreparedListener { player ->
+                    player.start(); musicPlaying = true; musicStatus = "Воспроизведение"
+                    attachMusicVisualizer(player.audioSessionId)
+                }
                 setOnCompletionListener { musicPlaying = false; musicStatus = "Трек завершён" }
                 setOnErrorListener { _, what, extra -> runOnUiThread { musicPlaying = false; musicStatus = "Ошибка аудио: $what/$extra" }; true }
                 prepareAsync()
             }
         } catch (e: Exception) { musicStatus = "Не удалось открыть аудио: ${e.localizedMessage}" }
+    }
+
+    private fun attachMusicVisualizer(sessionId: Int) {
+        releaseMusicVisualizer()
+        try {
+            musicVisualizer = Visualizer(sessionId).apply {
+                captureSize = Visualizer.getCaptureSizeRange()[1]
+                setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(v: Visualizer?, data: ByteArray?, samplingRate: Int) {}
+                    override fun onFftDataCapture(v: Visualizer?, data: ByteArray?, samplingRate: Int) {
+                        if (data == null || data.size < 8) return
+                        var total = 0.0
+                        for (index in 2 until data.size step 2) total += kotlin.math.abs(data[index].toInt())
+                        val level = (total / (data.size / 2)).toFloat().coerceIn(0f, 128f) / 128f
+                        runOnUiThread { musicLevel = level }
+                    }
+                }, Visualizer.getMaxCaptureRate() / 2, false, true)
+                enabled = true
+            }
+        } catch (_: Exception) {
+            musicStatus = "Музыка играет; эквалайзер недоступен без разрешения на запись звука"
+        }
+    }
+
+    private fun releaseMusicVisualizer() {
+        try { musicVisualizer?.enabled = false; musicVisualizer?.release() } catch (_: Exception) {}
+        musicVisualizer = null
+        musicLevel = 0f
+    }
+
+    private fun applyRemoteMusicCommand(action: Int, filename: String, positionMs: Long) {
+        runOnUiThread {
+            try {
+                val track = File(File(filesDir, "received"), filename.substringAfterLast("/"))
+                if (action == 1) {
+                    if (!track.exists()) { musicStatus = "На Vivo не найден трек: ${track.name}"; return@runOnUiThread }
+                    releaseMusicVisualizer()
+                    mediaPlayer?.release()
+                    musicTitle = track.name
+                    musicStatus = "Синхронизация с iPhone…"
+                    mediaPlayer = MediaPlayer().apply {
+                        setDataSource(track.absolutePath)
+                        setOnPreparedListener { player ->
+                            player.seekTo(positionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                            player.start()
+                            musicPlaying = true
+                            musicStatus = "Синхронное воспроизведение"
+                            attachMusicVisualizer(player.audioSessionId)
+                        }
+                        setOnErrorListener { _, what, extra ->
+                            musicStatus = "Ошибка аудио: $what/$extra"
+                            musicPlaying = false
+                            true
+                        }
+                        prepareAsync()
+                    }
+                } else {
+                    val player = mediaPlayer ?: return@runOnUiThread
+                    if (action == 2) {
+                        if (player.isPlaying) player.pause()
+                        musicPlaying = false
+                        musicStatus = "Пауза (синхронно)"
+                    } else if (action == 3) {
+                        player.seekTo(positionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                    }
+                }
+            } catch (e: Exception) { musicStatus = "Ошибка синхронизации: ${e.localizedMessage}" }
+        }
     }
 
     private fun toggleMusic() {
@@ -637,7 +714,7 @@ private fun FullScreenVideo(file: File, onClose: () -> Unit) {
 }
 
 private fun MusicPanel(title: String, status: String, playing: Boolean, onPick: () -> Unit,
-                       onToggle: () -> Unit, modifier: Modifier = Modifier) {
+                       onToggle: () -> Unit, musicLevel: Float, modifier: Modifier = Modifier) {
     Card(modifier = modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel),
         shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -656,8 +733,14 @@ private fun MusicPanel(title: String, status: String, playing: Boolean, onPick: 
                     Text(if (playing) " Пауза" else " Играть")
                 }
             }
+            Row(Modifier.fillMaxWidth().height(38.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(28) { index ->
+                    val wave = (0.15f + musicLevel * (0.35f + 0.65f * kotlin.math.abs(kotlin.math.sin(index * 0.72f)))).coerceIn(0.12f, 1f)
+                    Box(Modifier.weight(1f).height((8f + 29f * wave).dp).background(Cyan.copy(alpha = 0.88f), RoundedCornerShape(4.dp)))
+                }
+            }
             Text(status, color = Cyan, fontSize = 12.sp)
-            Text("Локальное воспроизведение аудио на этом телефоне.", color = Muted, fontSize = 11.sp)
+            Text("Полосы реагируют на аудиосигнал. Управление синхронизируется с iPhone.", color = Muted, fontSize = 11.sp)
         }
     }
 }
@@ -713,7 +796,8 @@ private fun RowScope.SmallFeature(icon: androidx.compose.ui.graphics.vector.Imag
 private class LocalTransferServer(
     private val appFilesDir: File,
     private val onMessage: (String) -> Unit,
-    private val onChat: (String) -> Unit
+    private val onChat: (String) -> Unit,
+    private val onMusicCommand: (Int, String, Long) -> Unit
 ) {
     private val outgoingChat = java.util.concurrent.ConcurrentLinkedQueue<String>()
     fun queueOutgoingMessage(message: String) { outgoingChat.add(message.take(2000)) }
@@ -767,6 +851,20 @@ private class LocalTransferServer(
                             output.writeInt(bytes.size)
                             output.write(bytes)
                         }
+                        output.flush()
+                        return
+                    }
+                    4 -> {
+                        val action = input.readInt()
+                        require(action in 1..3) { "Неизвестная команда музыки" }
+                        val nameLength = input.readInt()
+                        require(nameLength in 1..1024) { "Недопустимое имя трека" }
+                        val nameBytes = ByteArray(nameLength)
+                        input.readFully(nameBytes)
+                        val filename = String(nameBytes, StandardCharsets.UTF_8)
+                        val position = input.readLong().coerceAtLeast(0L)
+                        onMusicCommand(action, filename, position)
+                        output.writeInt(0x4F4B4159)
                         output.flush()
                         return
                     }
