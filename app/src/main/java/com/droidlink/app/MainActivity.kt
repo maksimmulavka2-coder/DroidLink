@@ -107,7 +107,7 @@ private fun FeatureCard(icon: androidx.compose.ui.graphics.vector.ImageVector, t
 }
 
 @Composable
-private fun SmallFeature(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String) {
+private fun RowScope.SmallFeature(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String) {
     Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center) {
