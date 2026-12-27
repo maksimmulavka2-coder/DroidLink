@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 import Network
+import AVFoundation
 
 @main
 struct DroidLinkApp: App {
@@ -24,6 +25,12 @@ struct ContentView: View {
     @State private var chatMessages: [String] = []
     @State private var chatDraft = ""
     @State private var manualAddress = ""
+    @State private var musicPickerPresented = false
+    @State private var musicPlayer: AVPlayer?
+    @State private var scopedMusicURL: URL?
+    @State private var musicTitle = "Музыка не выбрана"
+    @State private var musicStatus = "Выбери аудиофайл"
+    @State private var musicPlaying = false
     @State private var pollTask: Task<Void, Never>?
 
     var body: some View {
@@ -140,6 +147,32 @@ struct ContentView: View {
                 .disabled(selectedDevice == nil || busy)
                 .id("photo-section")
 
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("МУЗЫКА", systemImage: "music.note").font(.caption.bold()).foregroundColor(.cyan)
+                    Text(musicTitle).font(.headline).foregroundColor(.white).lineLimit(1)
+                    HStack {
+                        Button { musicPickerPresented = true } label: {
+                            Label("Выбрать трек", systemImage: "folder").frame(maxWidth: .infinity).padding()
+                                .background(Color.cyan, in: RoundedRectangle(cornerRadius: 14)).foregroundColor(.black)
+                        }
+                        Button { toggleMusicPlayback() } label: {
+                            Label(musicPlaying ? "Пауза" : "Играть", systemImage: musicPlaying ? "pause.fill" : "play.fill")
+                                .frame(maxWidth: .infinity).padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14)).foregroundColor(.white)
+                        }
+                    }
+                    HStack(spacing: 5) {
+                        ForEach(0..<24, id: \.self) { i in
+                            Capsule().fill(Color.cyan.opacity(musicPlaying ? 0.9 : 0.28)).frame(maxWidth: .infinity)
+                                .frame(height: CGFloat([8,14,22,12,28,16,9,20][i % 8]))
+                        }
+                    }.frame(height: 32)
+                    Text(musicStatus).font(.footnote).foregroundColor(.gray)
+                    Text("Плеер воспроизводит выбранную музыку на iPhone.").font(.caption2).foregroundColor(.gray)
+                }
+                .padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+                .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.22), lineWidth: 1))
+                .id("music-section")
+
                 Text(status).font(.footnote).foregroundColor(.white.opacity(0.85))
                     .multilineTextAlignment(.center)
                 Spacer()
@@ -150,7 +183,7 @@ struct ContentView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 GlassDock(onSelect: { index in
-                    let ids = ["home-section", "chat-section", "photo-section", "home-section"]
+                    let ids = ["home-section", "chat-section", "photo-section", "music-section"]
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(ids[index], anchor: .center) }
                 })
             }
