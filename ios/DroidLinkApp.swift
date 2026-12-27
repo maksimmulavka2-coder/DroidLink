@@ -169,7 +169,7 @@ struct ContentView: View {
             return
         }
         let endpoint = NWEndpoint.hostPort(host: .ipv4(address), port: 8765)
-        let device = DiscoveredDevice(id: "manual-\\(host)", name: "Vivo (\\(host))", endpoint: endpoint)
+        let device = DiscoveredDevice(id: "manual-\(host)", name: "Vivo (\(host))", endpoint: endpoint)
         selectedDevice = device
         status = "Адрес добавлен. Попробуй отправить фото или сообщение для проверки связи."
     }
