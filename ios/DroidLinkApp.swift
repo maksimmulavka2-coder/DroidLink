@@ -3,6 +3,7 @@ import PhotosUI
 import UniformTypeIdentifiers
 import Network
 import AVFoundation
+import Combine
 
 @main
 struct DroidLinkApp: App {
@@ -27,7 +28,8 @@ struct ContentView: View {
     @State private var chatDraft = ""
     @State private var manualAddress = ""
     @State private var musicPickerPresented = false
-    @State private var musicPlayer: AVPlayer?
+    @State private var musicPlayer: AVAudioPlayer?
+    @State private var musicLevel: CGFloat = 0
     @State private var scopedMusicURL: URL?
     @State private var musicTitle = "Музыка не выбрана"
     @State private var musicStatus = "Выбери аудиофайл"
@@ -170,12 +172,13 @@ struct ContentView: View {
                     }
                     HStack(spacing: 5) {
                         ForEach(0..<24, id: \.self) { i in
-                            Capsule().fill(Color.cyan.opacity(musicPlaying ? 0.9 : 0.28)).frame(maxWidth: .infinity)
-                                .frame(height: CGFloat([8,14,22,12,28,16,9,20][i % 8]))
+                            let variation = abs(sin(CGFloat(i) * 0.73))
+                            Capsule().fill(Color.cyan.opacity(musicPlaying ? 0.95 : 0.25)).frame(maxWidth: .infinity)
+                                .frame(height: max(4, 5 + musicLevel * (12 + variation * 24)))
                         }
                     }.frame(height: 32)
                     Text(musicStatus).font(.footnote).foregroundColor(.gray)
-                    Text("Плеер воспроизводит выбранную музыку на iPhone.").font(.caption2).foregroundColor(.gray)
+                    Text("Один трек на iPhone и Vivo • эквалайзер реагирует на звук.").font(.caption2).foregroundColor(.gray)
                 }
                 .padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
                 .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.22), lineWidth: 1))
@@ -241,15 +244,44 @@ struct ContentView: View {
                 scopedMusicURL?.stopAccessingSecurityScopedResource()
                 _ = url.startAccessingSecurityScopedResource()
                 scopedMusicURL = url
-                musicPlayer?.pause()
-                musicPlayer = AVPlayer(url: url)
-                musicTitle = url.lastPathComponent
-                musicPlayer?.play()
-                musicPlaying = true
-                musicStatus = "Воспроизведение"
+                do {
+                    let data = try Data(contentsOf: url)
+                    guard data.count > 0 && data.count <= 100 * 1024 * 1024 else {
+                        musicStatus = "Размер трека должен быть до 100 МБ."
+                        return
+                    }
+                    musicPlayer?.stop()
+                    let player = try AVAudioPlayer(data: data)
+                    player.isMeteringEnabled = true
+                    player.prepareToPlay()
+                    musicPlayer = player
+                    musicTitle = url.lastPathComponent
+                    musicStatus = "Передаём трек на Vivo…"
+                    Task {
+                        let sent = await send(files: [(url.lastPathComponent, data)])
+                        if sent {
+                            await sendMusicCommand(action: 1, filename: url.lastPathComponent, positionMs: 0)
+                            await MainActor.run {
+                                player.play()
+                                musicPlaying = true
+                                musicStatus = "Синхронное воспроизведение"
+                            }
+                        } else {
+                            await MainActor.run { musicStatus = "Не удалось передать трек на Vivo" }
+                        }
+                    }
+                } catch {
+                    musicStatus = "Не удалось открыть музыку: " + error.localizedDescription
+                }
             case .failure(let error):
                 musicStatus = "Не удалось открыть трек: " + error.localizedDescription
             }
+        }
+        .onReceive(Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()) { _ in
+            guard let player = musicPlayer, player.isPlaying else { musicLevel = 0; return }
+            player.updateMeters()
+            let db = CGFloat(player.averagePower(forChannel: 0))
+            musicLevel = max(0, min(1, (db + 55) / 55))
         }
         .onDisappear { scopedMusicURL?.stopAccessingSecurityScopedResource() }
         }
@@ -274,13 +306,17 @@ struct ContentView: View {
             return
         }
         if musicPlaying {
+            let position = Int64(player.currentTime * 1000)
             player.pause()
             musicPlaying = false
             musicStatus = "Пауза"
+            Task { await sendMusicCommand(action: 2, filename: musicTitle, positionMs: position) }
         } else {
+            let position = Int64(player.currentTime * 1000)
+            Task { await sendMusicCommand(action: 1, filename: musicTitle, positionMs: position) }
             player.play()
             musicPlaying = true
-            musicStatus = "Воспроизведение"
+            musicStatus = "Синхронное воспроизведение"
         }
     }
 
@@ -327,10 +363,10 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func send(files: [(String, Data)]) async {
+    private func send(files: [(String, Data)]) async -> Bool {
         guard let device = selectedDevice else {
             status = "Сначала выбери Android-устройство."
-            return
+            return false
         }
         guard !files.isEmpty else {
             status = "Фотографии не выбраны."
@@ -366,12 +402,40 @@ struct ContentView: View {
             }
             status = "Готово! Файлы переданы на \(device.name)."
             connection.cancel()
+            return true
         } catch {
             connection.cancel()
             status = "Не удалось передать файлы: \(error.localizedDescription)"
+            return false
         }
     }
 
+
+    private func sendMusicCommand(action: Int, filename: String, positionMs: Int64) async {
+        guard let device = selectedDevice else { return }
+        let name = Data(filename.utf8)
+        guard !name.isEmpty && name.count <= 1024 else { return }
+        let connection = NWConnection(to: device.endpoint, using: .tcp)
+        do {
+            try await startConnection(connection)
+            var packet = Data()
+            packet.appendBE(Int32(bitPattern: 0x444C4E4B))
+            packet.appendBE(Int32(4))
+            packet.appendBE(Int32(action))
+            packet.appendBE(Int32(name.count))
+            packet.append(name)
+            packet.appendBE(positionMs)
+            try await sendData(packet, on: connection)
+            let ack = try await receiveData(on: connection)
+            connection.cancel()
+            guard ack.count == 4 && ack.readInt32BE() == 0x4F4B4159 else {
+                throw NSError(domain: "DroidLink", code: 7, userInfo: [NSLocalizedDescriptionKey: "Vivo не подтвердил команду музыки"])
+            }
+        } catch {
+            connection.cancel()
+            await MainActor.run { musicStatus = "Синхронизация: \(error.localizedDescription)" }
+        }
+    }
 
     private func sendChat() {
         guard let device = selectedDevice else { return }
