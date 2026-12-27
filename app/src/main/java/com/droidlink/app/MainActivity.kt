@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
     private var connectionStatus by mutableStateOf("Не подключено")
     private var transferMessage by mutableStateOf("Нажми кнопку, чтобы запустить Wi-Fi-подключение.")
     private val receivedFiles = mutableStateListOf<File>()
+    private val chatMessages = mutableStateListOf<String>()
+    private var chatDraft by mutableStateOf("")
     private var selectedPhoto by mutableStateOf<File?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,6 +76,10 @@ class MainActivity : ComponentActivity() {
                     transferMessage = transferMessage,
                     receivedFiles = receivedFiles,
                     selectedPhoto = selectedPhoto,
+                    chatMessages = chatMessages,
+                    chatDraft = chatDraft,
+                    onChatDraftChange = { chatDraft = it },
+                    onSendChat = { sendChatMessage() },
                     onOpenPhoto = { selectedPhoto = it },
                     onClosePhoto = { selectedPhoto = null },
                     onStart = { startWifiConnection() },
@@ -92,12 +98,13 @@ class MainActivity : ComponentActivity() {
                 transferMessage = "Подключи Vivo к Wi-Fi и повтори попытку."
                 return
             }
-            val server = LocalTransferServer(filesDir) { message ->
-                runOnUiThread {
+            val server = LocalTransferServer(filesDir,
+                onMessage = { message -> runOnUiThread {
                     transferMessage = message
                     if (message.startsWith("Получен файл:")) refreshReceivedFiles()
-                }
-            }
+                } },
+                onChat = { message -> runOnUiThread { chatMessages.add("iPhone: $message") } }
+            )
             // Bind the port BEFORE showing a ready state. Previously the UI displayed
             // an address while the background thread might still be failing to bind.
             server.start()
@@ -112,6 +119,15 @@ class MainActivity : ComponentActivity() {
             connectionStatus = "Ошибка запуска сервера"
             transferMessage = e.localizedMessage ?: "Не удалось открыть порт 8765."
         }
+    }
+
+    private fun sendChatMessage() {
+        val message = chatDraft.trim()
+        if (message.isEmpty()) return
+        if (!serverActive) { transferMessage = "Сначала включи обнаружение устройств."; return }
+        transferServer?.queueOutgoingMessage(message)
+        chatMessages.add("Vivo: $message")
+        chatDraft = ""
     }
 
     private fun refreshReceivedFiles() {
@@ -186,6 +202,10 @@ private fun DroidLinkHome(
     transferMessage: String,
     receivedFiles: List<File>,
     selectedPhoto: File?,
+    chatMessages: List<String>,
+    chatDraft: String,
+    onChatDraftChange: (String) -> Unit,
+    onSendChat: () -> Unit,
     onOpenPhoto: (File) -> Unit,
     onClosePhoto: () -> Unit,
     onStart: () -> Unit,
@@ -247,6 +267,7 @@ private fun DroidLinkHome(
 
             Text("ВОЗМОЖНОСТИ", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             FeatureCard(Icons.Filled.Folder, "Передача файлов", "Приём фото, видео и документов с iPhone по Wi-Fi")
+            ChatPanel(messages = chatMessages, draft = chatDraft, onDraftChange = onChatDraftChange, onSend = onSendChat)
             ReceivedGallery(files = receivedFiles, onOpenPhoto = onOpenPhoto)
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -280,6 +301,25 @@ private fun DroidLinkHome(
     }
 }
 
+
+@Composable
+private fun ChatPanel(messages: List<String>, draft: String, onDraftChange: (String) -> Unit, onSend: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Chat, contentDescription = null, tint = Cyan)
+                Text("Чат устройств", modifier = Modifier.padding(start = 10.dp), fontWeight = FontWeight.SemiBold)
+            }
+            if (messages.isEmpty()) Text("Сообщения появятся здесь после подключения iPhone.", color = Muted, fontSize = 12.sp)
+            else messages.takeLast(30).forEach { Text(it, color = Color.White, fontSize = 13.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = draft, onValueChange = onDraftChange, modifier = Modifier.weight(1f),
+                    placeholder = { Text("Сообщение…") }, singleLine = true)
+                IconButton(onClick = onSend) { Icon(Icons.Filled.Send, contentDescription = "Отправить", tint = Cyan) }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ReceivedGallery(files: List<File>, onOpenPhoto: (File) -> Unit) {
@@ -357,7 +397,13 @@ private fun RowScope.SmallFeature(icon: androidx.compose.ui.graphics.vector.Imag
 }
 
 /** Native binary TCP receiver; no HTTP or browser. */
-private class LocalTransferServer(private val appFilesDir: File, private val onMessage: (String) -> Unit) {
+private class LocalTransferServer(
+    private val appFilesDir: File,
+    private val onMessage: (String) -> Unit,
+    private val onChat: (String) -> Unit
+) {
+    private val outgoingChat = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    fun queueOutgoingMessage(message: String) { outgoingChat.add(message.take(2000)) }
     private val running = AtomicBoolean(false)
     @Volatile private var socket: ServerSocket? = null
     private val receivedDir = File(appFilesDir, "received").apply { mkdirs() }
@@ -388,6 +434,32 @@ private class LocalTransferServer(private val appFilesDir: File, private val onM
                 val input = DataInputStream(connection.getInputStream())
                 val output = DataOutputStream(connection.getOutputStream())
                 require(input.readInt() == 0x444C4E4B) { "Неверный протокол DroidLink" }
+                when (input.readInt()) {
+                    2 -> {
+                        val length = input.readInt()
+                        require(length in 1..8000) { "Недопустимое сообщение" }
+                        val bytes = ByteArray(length)
+                        input.readFully(bytes)
+                        onChat(String(bytes, StandardCharsets.UTF_8))
+                        output.writeInt(0x4F4B4159)
+                        output.flush()
+                        return
+                    }
+                    3 -> {
+                        val pending = mutableListOf<String>()
+                        while (true) { val item = outgoingChat.poll() ?: break; pending.add(item) }
+                        output.writeInt(pending.size)
+                        pending.forEach { msg ->
+                            val bytes = msg.toByteArray(StandardCharsets.UTF_8)
+                            output.writeInt(bytes.size)
+                            output.write(bytes)
+                        }
+                        output.flush()
+                        return
+                    }
+                    1 -> Unit
+                    else -> throw IllegalArgumentException("Неизвестная команда DroidLink")
+                }
                 val count = input.readInt()
                 require(count in 1..20) { "Недопустимое число файлов" }
                 repeat(count) {
