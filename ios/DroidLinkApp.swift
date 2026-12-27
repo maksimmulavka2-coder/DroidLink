@@ -120,6 +120,7 @@ struct ContentView: View {
                     .font(.caption2).foregroundColor(.gray).multilineTextAlignment(.center)
             }
             .padding(22)
+            .safeAreaInset(edge: .bottom) { GlassDock() }
         }
         .onAppear {
             startDiscovery()
@@ -382,5 +383,41 @@ struct PhotoPicker: UIViewControllerRepresentable {
                 await MainActor.run { onPicked(items) }
             }
         }
+    }
+}
+
+private struct GlassDock: View {
+    @State private var selected = 0
+    private let items: [(String, String)] = [
+        ("house.fill", "Главная"),
+        ("bubble.left.and.bubble.right.fill", "Чат"),
+        ("photo.stack.fill", "Фото"),
+        ("music.note", "Музыка")
+    ]
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items.indices, id: \\.self) { index in
+                Button { selected = index } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: items[index].0).font(.system(size: 18, weight: .semibold))
+                        Text(items[index].1).font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundColor(selected == index ? .white : .white.opacity(0.62))
+                    .frame(maxWidth: .infinity).padding(.vertical, 11)
+                    .background {
+                        if selected == index {
+                            RoundedRectangle(cornerRadius: 16).fill(Color.cyan.opacity(0.22))
+                                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        }
+                    }
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(7)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+        .padding(.horizontal, 22).padding(.top, 8)
+        .background(LinearGradient(colors: [Color.clear, Color(red: 0.03, green: 0.07, blue: 0.13).opacity(0.92)], startPoint: .top, endPoint: .bottom))
     }
 }
