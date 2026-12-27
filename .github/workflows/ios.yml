@@ -18,7 +18,9 @@ jobs:
         run: brew install xcodegen
       - name: Generate Liquid Glass app icon
         run: |
-          python3 -m pip install --user cairosvg
+          python3 -m venv .icon-venv
+          . .icon-venv/bin/activate
+          python -m pip install cairosvg
           mkdir -p ios/Assets.xcassets/AppIcon.appiconset
           python3 - <<'PY'
           import cairosvg
