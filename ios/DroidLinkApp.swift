@@ -396,7 +396,7 @@ private struct GlassDock: View {
     ]
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(items.indices, id: \\.self) { index in
+            ForEach(items.indices, id: \.self) { index in
                 Button { selected = index } label: {
                     VStack(spacing: 5) {
                         Image(systemName: items[index].0).font(.system(size: 18, weight: .semibold))
