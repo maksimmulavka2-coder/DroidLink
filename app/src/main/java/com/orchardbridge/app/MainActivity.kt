@@ -12,6 +12,9 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import java.io.FileInputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPInputStream
 import java.nio.ByteBuffer
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -141,7 +144,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 1.4.0 • автоматический разбор ISO", color = Muted, fontSize = 13.sp)
+                                Text("Версия 1.5.0 • анализ ядра и initrd", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -664,6 +667,95 @@ class MainActivity : ComponentActivity() {
                         return file.path + " — " + "%.2f".format(file.size / 1048576.0) + " MiB; " + format
                     }
 
+                    fun inspectInitrd(file: IsoFile): String {
+                        if (file.size <= 0L || file.size > 64L * 1024 * 1024) {
+                            return file.path + ": пропущен — сжатый файл больше безопасного лимита 64 MiB."
+                        }
+                        val compressed = readAt(file.offset, file.size.toInt())
+                            ?: return file.path + ": не удалось прочитать initrd."
+                        if (compressed.size < 2 || compressed[0].toInt() and 255 != 0x1F ||
+                            compressed[1].toInt() and 255 != 0x8B) {
+                            return file.path + ": это не GZIP; содержимое не распаковывалось."
+                        }
+                        val expanded = ByteArrayOutputStream()
+                        var capped = false
+                        try {
+                            GZIPInputStream(ByteArrayInputStream(compressed)).use { gzip ->
+                                val chunk = ByteArray(8192)
+                                var total = 0
+                                while (total < 32 * 1024 * 1024) {
+                                    val n = gzip.read(chunk, 0, minOf(chunk.size, 32 * 1024 * 1024 - total))
+                                    if (n <= 0) break
+                                    expanded.write(chunk, 0, n)
+                                    total += n
+                                }
+                                if (total == 32 * 1024 * 1024) capped = true
+                            }
+                        } catch (error: Exception) {
+                            return file.path + ": GZIP прочитан не полностью (" +
+                                (error.message ?: error.javaClass.simpleName) + ")."
+                        }
+                        val data = expanded.toByteArray()
+                        fun hex(pos: Int, count: Int): Long {
+                            if (pos < 0 || pos + count > data.size) return -1
+                            val value = String(data, pos, count, Charsets.US_ASCII)
+                            return value.toLongOrNull(16) ?: -1
+                        }
+                        fun align4(value: Int) = (value + 3) and -4
+                        var pos = 0
+                        var entries = 0
+                        var modules = false
+                        var firmware = false
+                        var deviceTree = false
+                        var initScript = false
+                        val interesting = mutableListOf<String>()
+                        while (pos + 110 <= data.size && entries < 50000) {
+                            val magic = String(data, pos, 6, Charsets.US_ASCII)
+                            if (magic != "070701" && magic != "070702") break
+                            val fileSize = hex(pos + 54, 8)
+                            val nameSize = hex(pos + 94, 8)
+                            if (fileSize < 0 || nameSize < 1 || nameSize > 4096) break
+                            val nameStart = pos + 110
+                            val nameEnd = nameStart + nameSize.toInt()
+                            if (nameEnd > data.size) break
+                            val name = String(data, nameStart, (nameSize - 1).toInt(), Charsets.UTF_8)
+                            val payloadStart = align4(nameEnd)
+                            val payloadEndLong = payloadStart.toLong() + fileSize
+                            if (payloadEndLong > data.size || payloadEndLong < payloadStart) break
+                            val lower = name.lowercase()
+                            if (lower.contains("/lib/modules/") || lower.startsWith("lib/modules/")) modules = true
+                            if (lower.contains("firmware/")) firmware = true
+                            if (lower.endsWith(".dtb") || lower.contains("devicetree")) deviceTree = true
+                            if (lower == "init" || lower.endsWith("/init")) initScript = true
+                            if (interesting.size < 12 && (
+                                lower.contains("/lib/modules/") || lower.contains("firmware/") ||
+                                lower.endsWith(".dtb") || lower.contains("devicetree") ||
+                                lower == "init" || lower.endsWith("/init")
+                            )) interesting.add(name)
+                            entries++
+                            if (name == "TRAILER!!!") break
+                            pos = align4(payloadEndLong.toInt())
+                        }
+                        val status = if (entries == 0) "CPIO newc не распознан в начале распакованных данных."
+                            else "CPIO-записей просмотрено: $entries."
+                        return buildString {
+                            append(file.path).append(": распаковано до ")
+                            append("%.1f".format(data.size / 1048576.0)).append(" MiB; ")
+                            append(status).append("\n")
+                            append("Модули ядра: ").append(if (modules) "найдены" else "не найдены в просмотренной части")
+                            append("; firmware: ").append(if (firmware) "есть" else "не найдено")
+                            append("; DTB: ").append(if (deviceTree) "есть" else "не найден")
+                            append("; init: ").append(if (initScript) "есть" else "не найден")
+                            if (interesting.isNotEmpty()) append("\n").append(interesting.joinToString("\n"))
+                            if (capped) append("\nДостигнут лимит распаковки 32 MiB; остаток initrd не просмотрен.")
+                        }
+                    }
+
+                    val initrdChecks = initrds.filter {
+                        val head = readAt(it.offset, minOf(2L, it.size).toInt()) ?: ByteArray(0)
+                        head.size == 2 && head[0].toInt() and 255 == 0x1F && head[1].toInt() and 255 == 0x8B
+                    }.take(3).map { inspectInitrd(it) }
+
                     val output = mutableListOf(
                         "Каталоги ISO просмотрены без распаковки.",
                         "Архитектура: " + when {
@@ -677,6 +769,7 @@ class MainActivity : ComponentActivity() {
                     if (kernels.isNotEmpty()) output.add("Проверка заголовков ядра:\n" + kernels.take(10).joinToString("\n") { describe(it) })
                     else output.add("Файл ядра по стандартным именам не найден.")
                     if (initrds.isNotEmpty()) output.add("Проверка заголовков initrd:\n" + initrds.take(10).joinToString("\n") { describe(it) })
+                    if (initrdChecks.isNotEmpty()) output.add("Содержимое initrd (ограниченная проверка без извлечения файлов):\n" + initrdChecks.joinToString("\n\n"))
                     if (dtbs.isNotEmpty()) output.add("DTB внутри ISO:\n" + dtbs.take(10).joinToString("\n") { describe(it) })
                     else output.add("DTB: не найден. Для iPhone 7 потребуется отдельно подтвердить наличие совместимого device tree.")
                     if (visited >= 5000) output.add("Достигнут лимит просмотра каталогов; список может быть неполным.")
