@@ -16,4 +16,5 @@ FetchContent_MakeAvailable(libusb)
 
 add_library(orchardbridge SHARED usb_bridge.cpp)
 target_compile_features(orchardbridge PRIVATE cxx_std_17)
+target_include_directories(orchardbridge PRIVATE "${libusb_SOURCE_DIR}/libusb")
 target_link_libraries(orchardbridge PRIVATE usb-1.0 log)
