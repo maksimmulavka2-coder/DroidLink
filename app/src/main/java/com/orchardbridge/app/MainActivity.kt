@@ -171,6 +171,7 @@ class MainActivity : ComponentActivity() {
                                         Text("USB-доступ разрешён.", color = Accent, fontSize = 12.sp)
                                         Button(onClick = { runReadOnlyUsbProbe(row.device) }) { Text("Проверить USB-канал") }
                                         OutlinedButton(onClick = { runAndroidDescriptorProbe(row.device) }) { Text("Прочитать USB-дескриптор") }
+                                        OutlinedButton(onClick = { runDfuGetStatus(row.device) }) { Text("Запросить статус DFU") }
                                     }
                                 }
                             }
@@ -286,6 +287,65 @@ class MainActivity : ComponentActivity() {
         } catch (error: Exception) {
             probeResult = "Чтение Android USB descriptor: " + (error.message ?: error.javaClass.simpleName)
             addLog("Android descriptor read error: " + error.javaClass.simpleName)
+        } finally {
+            connection.close()
+        }
+    }
+
+    private fun runDfuGetStatus(device: UsbDevice) {
+        if (!usbManager.hasPermission(device)) {
+            probeResult = "Сначала требуется разрешение Android USB."
+            return
+        }
+        if (device.vendorId != APPLE_VID || device.productId != IPHONE7_DFU_PID) {
+            probeResult = "GETSTATUS доступен только для обнаруженного iPhone 7 в DFU."
+            return
+        }
+        if (device.interfaceCount < 1) {
+            probeResult = "Устройство не предоставило DFU-интерфейс."
+            return
+        }
+        val dfuInterface = device.getInterface(0)
+        if (dfuInterface.interfaceClass != 0xFE || dfuInterface.interfaceSubclass != 0x01) {
+            probeResult = "Интерфейс не распознан как USB DFU."
+            return
+        }
+        val connection = try {
+            usbManager.openDevice(device)
+        } catch (error: Exception) {
+            probeResult = "Android USB: " + (error.message ?: error.javaClass.simpleName)
+            return
+        }
+        if (connection == null) {
+            probeResult = "Android не смог открыть USB-соединение."
+            return
+        }
+        try {
+            // USB DFU class request: GETSTATUS (IN, class, interface).
+            // Status query only: no firmware data or state-changing request.
+            val response = ByteArray(6)
+            val count = connection.controlTransfer(
+                0xA1, 0x03, 0, dfuInterface.id, response, response.size, 1500
+            )
+            if (count < 0) {
+                probeResult = "DFU GETSTATUS не принят устройством (код " + count + "). Данные не отправлялись."
+                addLog("DFU GETSTATUS returned " + count)
+            } else if (count != 6) {
+                probeResult = "DFU GETSTATUS вернул " + count + " из 6 байт. Прошивка не передавалась."
+                addLog("DFU GETSTATUS short response: " + count + " bytes")
+            } else {
+                val status = response[0].toInt() and 0xFF
+                val timeout = (response[1].toInt() and 0xFF) or
+                    ((response[2].toInt() and 0xFF) shl 8) or
+                    ((response[3].toInt() and 0xFF) shl 16)
+                val state = response[4].toInt() and 0xFF
+                val stringIndex = response[5].toInt() and 0xFF
+                probeResult = "DFU GETSTATUS OK: status=" + status + " state=" + state + " pollTimeout=" + timeout + "ms iString=" + stringIndex + ". Только чтение."
+                addLog("DFU GETSTATUS: status=" + status + " state=" + state + " pollTimeout=" + timeout + "ms iString=" + stringIndex)
+            }
+        } catch (error: Exception) {
+            probeResult = "DFU GETSTATUS: " + (error.message ?: error.javaClass.simpleName)
+            addLog("DFU GETSTATUS error: " + error.javaClass.simpleName)
         } finally {
             connection.close()
         }
