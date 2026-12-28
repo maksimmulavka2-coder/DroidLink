@@ -82,4 +82,60 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
             connection.close()
         }
     }
+
+    data class RecoveryEndpoint(
+        val address: Int,
+        val direction: Int,
+        val type: Int,
+        val maxPacketSize: Int
+    )
+
+    data class RecoveryInterface(
+        val id: Int,
+        val interfaceClass: Int,
+        val interfaceSubclass: Int,
+        val interfaceProtocol: Int,
+        val endpoints: List<RecoveryEndpoint>
+    )
+
+    data class RecoveryInfo(val interfaces: List<RecoveryInterface>)
+
+    /**
+     * Reads interface/endpoint metadata already exposed by Android's USB host
+     * stack. It does not open a connection, claim an interface, or send iBoot
+     * commands or any USB transfer.
+     */
+    fun inspectRecoveryInterfaces(device: UsbDevice): Result<RecoveryInfo> {
+        if (!usbManager.hasPermission(device)) {
+            return Result.Failure("USB permission is not granted")
+        }
+        if (device.vendorId != 0x05AC || device.productId != 0x1281) {
+            return Result.Failure("Device is not an Apple device in Recovery mode (PID 0x1281)")
+        }
+        if (device.interfaceCount < 1) {
+            return Result.Failure("Recovery device exposes no USB interfaces")
+        }
+
+        val interfaces = (0 until device.interfaceCount).map { index ->
+            val intf = device.getInterface(index)
+            val endpoints = (0 until intf.endpointCount).map { endpointIndex ->
+                val endpoint = intf.getEndpoint(endpointIndex)
+                RecoveryEndpoint(
+                    address = endpoint.address,
+                    direction = endpoint.direction,
+                    type = endpoint.type,
+                    maxPacketSize = endpoint.maxPacketSize
+                )
+            }
+            RecoveryInterface(
+                id = intf.id,
+                interfaceClass = intf.interfaceClass,
+                interfaceSubclass = intf.interfaceSubclass,
+                interfaceProtocol = intf.interfaceProtocol,
+                endpoints = endpoints
+            )
+        }
+        return Result.Success(RecoveryInfo(interfaces))
+    }
+
 }
