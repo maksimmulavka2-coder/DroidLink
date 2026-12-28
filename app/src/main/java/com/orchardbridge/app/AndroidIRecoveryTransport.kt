@@ -286,4 +286,47 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
         }
     }
 
+    data class RecoveryHardwareIdentity(
+        val chipId: String?,
+        val boardId: String?
+    )
+
+    /**
+     * Reads Android's USB serial descriptor and extracts only non-unique
+     * hardware-family fields (CPID and BDID). The raw descriptor is never
+     * returned, logged, or retained because it may contain unique identifiers.
+     */
+    fun readRecoveryHardwareIdentity(device: UsbDevice): Result<RecoveryHardwareIdentity> {
+        if (!usbManager.hasPermission(device)) {
+            return Result.Failure("USB permission is not granted")
+        }
+        if (device.vendorId != 0x05AC || device.productId != 0x1281) {
+            return Result.Failure("Device is not Apple Recovery mode (PID 0x1281)")
+        }
+
+        val descriptor = try {
+            device.serialNumber ?: ""
+        } catch (e: SecurityException) {
+            return Result.Failure("Android denied access to the USB string descriptor")
+        } catch (e: Exception) {
+            return Result.Failure("Could not read USB string descriptor: ${e.message ?: e.javaClass.simpleName}")
+        }
+        if (descriptor.isBlank()) {
+            return Result.Failure("Recovery USB string descriptor is empty or unavailable")
+        }
+
+        fun field(tag: String): String? {
+            val pattern = "(?:^|\\s)" + tag + ":((?:0[xX])?[0-9A-Fa-f]+)(?:\\s|$)"
+            val match = Regex(pattern).find(descriptor) ?: return null
+            return match.groupValues[1].removePrefix("0x").removePrefix("0X").uppercase()
+        }
+
+        val chipId = field("CPID")
+        val boardId = field("BDID")
+        if (chipId == null && boardId == null) {
+            return Result.Failure("Descriptor was readable, but CPID/BDID fields were not present")
+        }
+        return Result.Success(RecoveryHardwareIdentity(chipId, boardId))
+    }
+
 }
