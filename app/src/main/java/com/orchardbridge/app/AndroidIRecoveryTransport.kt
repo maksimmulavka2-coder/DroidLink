@@ -1,0 +1,85 @@
+package com.orchardbridge.app
+
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+
+/**
+ * Android USB transport foundation for the future libirecovery port.
+ *
+ * This deliberately exposes read-only operations only. It does not implement
+ * iBoot commands, firmware upload, restore, reboot, environment writes, or
+ * boot-chain modification. Android UsbDeviceConnection is used directly;
+ * its fileDescriptor is NOT passed to libusb.
+ */
+class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
+
+    data class DfuStatus(
+        val status: Int,
+        val pollTimeoutMs: Int,
+        val state: Int,
+        val stringIndex: Int
+    )
+
+    sealed class Result<out T> {
+        data class Success<T>(val value: T) : Result<T>()
+        data class Failure(val message: String) : Result<Nothing>()
+    }
+
+    fun getDfuStatus(device: UsbDevice): Result<DfuStatus> {
+        if (!usbManager.hasPermission(device)) {
+            return Result.Failure("USB permission is not granted")
+        }
+        if (device.vendorId != 0x05AC || device.productId != 0x1227) {
+            return Result.Failure("Device is not an Apple iPhone 7 in DFU mode")
+        }
+        if (device.interfaceCount < 1) {
+            return Result.Failure("DFU interface is missing")
+        }
+
+        val intf = device.getInterface(0)
+        if (intf.interfaceClass != 0xFE || intf.interfaceSubclass != 0x01) {
+            return Result.Failure("USB interface is not DFU class 0xFE/0x01")
+        }
+
+        val connection = try {
+            usbManager.openDevice(device)
+        } catch (e: Exception) {
+            return Result.Failure("Could not open USB device: ${e.message ?: e.javaClass.simpleName}")
+        } ?: return Result.Failure("Android returned a null USB connection")
+
+        return try {
+            val bytes = ByteArray(6)
+            // USB DFU GETSTATUS: device-to-host, class, interface.
+            // A status read only; no firmware or state-changing request.
+            val count = connection.controlTransfer(
+                UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_CLASS or UsbConstants.USB_RECIP_INTERFACE,
+                0x03,
+                0,
+                intf.id,
+                bytes,
+                bytes.size,
+                1500
+            )
+            if (count != 6) {
+                Result.Failure("DFU GETSTATUS returned $count bytes; expected 6")
+            } else {
+                val timeout = (bytes[1].toInt() and 0xFF) or
+                    ((bytes[2].toInt() and 0xFF) shl 8) or
+                    ((bytes[3].toInt() and 0xFF) shl 16)
+                Result.Success(
+                    DfuStatus(
+                        status = bytes[0].toInt() and 0xFF,
+                        pollTimeoutMs = timeout,
+                        state = bytes[4].toInt() and 0xFF,
+                        stringIndex = bytes[5].toInt() and 0xFF
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.Failure("DFU GETSTATUS failed: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            connection.close()
+        }
+    }
+}
