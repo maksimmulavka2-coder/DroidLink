@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var usbManager: UsbManager
     private val rows = mutableStateListOf<UsbRow>()
     private val imageNames = mutableStateListOf<String>()
+    private val imageReports = mutableStateListOf<String>()
     private val diagnosticLog = mutableStateListOf<String>()
     private var status by mutableStateOf("Подключи iPhone кабелем USB‑C → Lightning.")
     private var selectedImageStatus by mutableStateOf("Пока нет добавленных образов.")
@@ -123,8 +124,10 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) {
                         val name = displayName(uri) ?: "Образ без имени"
                         imageNames.add(name)
-                        selectedImageStatus = "Добавлен в каталог: $name"
-                        addLog("Image added to catalogue: $name")
+                        val report = inspectLinuxFile(uri, name)
+                        imageReports.add(0, report)
+                        selectedImageStatus = "Проверка завершена: $name"
+                        addLog("Linux image inspection completed: $name")
                     }
                 }
                 Surface(modifier = Modifier.fillMaxSize(), color = Bg) {
@@ -235,14 +238,14 @@ class MainActivity : ComponentActivity() {
                                         Icon(Icons.Filled.Storage, contentDescription = null, tint = Accent)
                                         Text(" Образы систем", fontWeight = FontWeight.SemiBold)
                                     }
-                                    Text("Каталог пока хранит выбранные файлы для последующей проверки. Выбор ISO/IMG не запускает и не устанавливает систему.", color = Muted, fontSize = 12.sp)
+                                    Text("Проверка содержимого: распознавание ARM64 Linux Image, Device Tree, initramfs, ISO и ext. Файлы только читаются — запись на iPhone не выполняется.", color = Muted, fontSize = 12.sp)
                                     Button(onClick = { picker.launch(arrayOf("application/octet-stream", "application/x-iso9660-image", "*/*")) }) {
                                         Text("Добавить ISO / IMG")
                                     }
                                     Text(selectedImageStatus, color = Accent, fontSize = 12.sp)
-                                    imageNames.forEach { name ->
+                                    imageReports.forEach { report ->
                                         Divider(color = Color(0xFF26384D))
-                                        Text(name, color = Color.White, fontSize = 13.sp)
+                                        Text(report, color = Color.White, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -528,6 +531,61 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun inspectLinuxFile(uri: Uri, name: String): String {
+        val size = try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L } ?: -1L
+        } catch (_: Exception) { -1L }
+
+        val sample = try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(65536)
+                var count = 0
+                while (count < buffer.size) {
+                    val n = input.read(buffer, count, buffer.size - count)
+                    if (n <= 0) break
+                    count += n
+                }
+                buffer.copyOf(count)
+            } ?: ByteArray(0)
+        } catch (error: Exception) {
+            return "$name\\nТип: не удалось прочитать файл (${error.message ?: error.javaClass.simpleName})."
+        }
+
+        fun u8(i: Int) = sample.getOrNull(i)?.toInt()?.and(0xFF) ?: -1
+        fun hasAscii(offset: Int, value: String): Boolean {
+            if (offset < 0 || offset + value.length > sample.size) return false
+            return value.indices.all { u8(offset + it) == value[it].code }
+        }
+        val type = when {
+            sample.size >= 64 && u8(0) == 0x7F && hasAscii(1, "ELF") -> {
+                val machine = u8(18) or (u8(19) shl 8)
+                if (u8(4) == 2 && machine == 183) "ELF 64-bit AArch64 (ARM64) executable"
+                else "ELF executable, но не подтверждён AArch64"
+            }
+            sample.size >= 64 && u8(0x38) == 0x41 && u8(0x39) == 0x52 &&
+                u8(0x3A) == 0x4D && u8(0x3B) == 0x64 -> "Linux ARM64 Image (заголовок ядра распознан)"
+            sample.size >= 4 && u8(0) == 0xD0 && u8(1) == 0x0D && u8(2) == 0xFE && u8(3) == 0xED ->
+                "Flattened Device Tree (DTB)"
+            sample.size >= 6 && hasAscii(0, "070701") -> "CPIO newc archive (возможный initramfs)"
+            sample.size >= 2 && u8(0) == 0x1F && u8(1) == 0x8B -> "GZIP archive (возможный сжатый initramfs; содержимое не распаковывалось)"
+            sample.size >= 6 && u8(0) == 0xFD && hasAscii(1, "7zXZ") -> "XZ-compressed data (возможный initramfs)"
+            sample.size >= 4 && u8(0) == 0x28 && u8(1) == 0xB5 && u8(2) == 0x2F && u8(3) == 0xFD ->
+                "Zstandard archive (возможный initramfs)"
+            sample.size > 32774 && hasAscii(32769, "CD001") -> "ISO-9660 image (архитектура не подтверждена)"
+            sample.size > 1082 && u8(1080) == 0x53 && u8(1081) == 0xEF -> "Linux ext filesystem image (ext2/3/4 signature)"
+            else -> "Неизвестный формат или неподдерживаемый контейнер"
+        }
+        val sizeText = if (size >= 0) "%.2f MiB".format(size / 1048576.0) else "размер неизвестен"
+        val next = when {
+            type.startsWith("Linux ARM64 Image") -> "Кандидат на ядро найден; отдельно нужны совместимый DTB и initramfs."
+            type == "Flattened Device Tree (DTB)" -> "DTB найден; совместимость с D10AP ещё не проверена."
+            type.contains("initramfs") || type.contains("CPIO") -> "Архив-кандидат найден; состав и ARM64 userspace ещё не проверены."
+            type.startsWith("ISO-9660") -> "Обычный ISO сам по себе не является загрузочным образом для iPhone 7."
+            else -> "Определение формата по сигнатуре, не тест загрузки."
+        }
+        return "$name\\nТип: $type\\nРазмер: $sizeText\\nРезультат: $next"
+    }
     private fun displayName(uri: Uri): String? {
         return contentResolver.query(
             uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
