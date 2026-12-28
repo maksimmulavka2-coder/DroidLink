@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 1.0.0 • Read-only iBoot query", color = Muted, fontSize = 13.sp)
+                                Text("Версия 1.1.0 • Read-only hardware identity", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -182,6 +182,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                         OutlinedButton(onClick = { runRecoveryBuildVersionQuery(row.device) }) {
                                             Text("Прочитать build-version iBoot")
+                                        }
+                                        OutlinedButton(onClick = { runRecoveryHardwareIdentity(row.device) }) {
+                                            Text("Определить CPID / BDID")
                                         }
                                     }
                                 }
@@ -342,6 +345,25 @@ class MainActivity : ComponentActivity() {
             is AndroidIRecoveryTransport.Result.Failure -> {
                 probeResult = "iBoot read-only query: ${result.message}"
                 addLog("iBoot getenv build-version failed: ${result.message}")
+            }
+        }
+    }
+
+    private fun runRecoveryHardwareIdentity(device: UsbDevice) {
+        val transport = AndroidIRecoveryTransport(usbManager)
+        when (val result = transport.readRecoveryHardwareIdentity(device)) {
+            is AndroidIRecoveryTransport.Result.Success -> {
+                val info = result.value
+                val fields = buildList {
+                    info.chipId?.let { add("CPID=0x$it") }
+                    info.boardId?.let { add("BDID=0x$it") }
+                }.joinToString(", ")
+                probeResult = "Аппаратные поля Recovery: $fields"
+                addLog("Read-only USB identity fields: $fields (raw descriptor not retained)")
+            }
+            is AndroidIRecoveryTransport.Result.Failure -> {
+                probeResult = "Чтение аппаратных полей: ${result.message}"
+                addLog("USB identity read failed: ${result.message}")
             }
         }
     }
