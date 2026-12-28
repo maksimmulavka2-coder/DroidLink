@@ -51,9 +51,9 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
         return try {
             val bytes = ByteArray(6)
             // USB DFU GETSTATUS: device-to-host, class, interface.
-            // A status read only; no firmware or state-changing request.
+            // Recipient-interface is the USB request recipient value 0x01.
             val count = connection.controlTransfer(
-                UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_CLASS or UsbConstants.USB_RECIP_INTERFACE,
+                UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_CLASS or 0x01,
                 0x03,
                 0,
                 intf.id,
