@@ -1,17 +1,18 @@
-# Orchard Bridge 1.2.0
+# Orchard Bridge 1.3.0
 
-Android USB-host companion for Vivo Y03 → iPhone 7.
+Android USB-host companion and Linux ARM64 image inspection tool for the iPhone 7 project.
 
-## 1.2.0 — hardware profile recognition
+## New in 1.3.0
 
-- Recognizes the verified hardware identity CPID 0x8010 + BDID 0x08 as iPhone 7 Global (iPhone9,1), board D10AP, SoC T8010 / A10.
-- Shows the detected hardware profile in the main screen.
-- Unknown CPID/BDID combinations remain explicitly unknown; the app does not guess a model.
-- Keeps the existing read-only Recovery and DFU inspection functions.
+- Inspects selected files through Android's Storage Access Framework.
+- Identifies common signatures: Linux ARM64 Image header, AArch64 ELF, Flattened Device Tree (DTB), CPIO newc, gzip/xz/zstd archives, ISO-9660 and ext2/3/4.
+- Reads only a small prefix of each selected file; does not unpack archives or write to the source.
+- Reports file size and a practical interpretation of what component may be present.
+- A detected signature is not proof that the kernel, DTB or root filesystem is compatible with iPhone 7.
 
-## Project direction
+## Recognized hardware
 
-The target is a lightweight ARM64 Linux environment for the iPhone 7 A10 platform. The next engineering work is platform feasibility: kernel/device-tree support, display, storage, USB and power management. The Android app is the host/controller; it is not itself an iPhone Linux bootloader.
+CPID 0x8010 + BDID 0x08 is identified as iPhone 7 Global (iPhone9,1), board D10AP, SoC T8010 / A10.
 
 ## Current capabilities
 
@@ -21,12 +22,12 @@ The target is a lightweight ARM64 Linux environment for the iPhone 7 A10 platfor
 - Recovery interface claim/release check without bulk transfers.
 - Fixed read-only iBoot build-version query.
 - CPID/BDID extraction with privacy filtering.
-- Verified recognition for CPID 0x8010 + BDID 0x08 only.
+- Linux image/component signature inspection on Android.
 
 ## Important limitations
 
-This release does **not** boot Linux, install an operating system, upload a boot payload, modify iBoot, change the boot chain, repartition, restore, flash or reboot the iPhone. It does not claim that an arbitrary ISO can run on the iPhone.
+This app does **not** boot Linux or modify the iPhone. It does not upload boot payloads, change iBoot or the boot chain, repartition, restore, flash or reboot the device. Arbitrary PC ISO files (usually x86/x64) are not native iPhone 7 boot images.
 
-A normal PC ISO (typically x86/x64) cannot be natively booted on the iPhone 7. The target needs a purpose-built ARM64 image and hardware-specific kernel/device-tree support. The recognized board identity is only the first hardware fact, not proof that a Linux boot path exists.
+The target requires a purpose-built ARM64 kernel, a device tree compatible with D10AP, an initramfs/root filesystem and a supported boot path. This release helps inspect candidate files; it does not claim that such a complete boot path is already available.
 
-All device communication remains read-only. Do not use the app to experiment with firmware or boot-chain modifications.
+All iPhone USB operations remain read-only. No firmware or boot-chain changes are performed.
