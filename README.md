@@ -1,18 +1,14 @@
-# Orchard Bridge 0.5.0
+# Orchard Bridge 0.6.0
 
 Android USB-host companion for Vivo Y03 → iPhone 7.
 
-## 0.5.0 Android USB descriptor probe
+## 0.6.0 read-only DFU status probe
 
-- Removes the libusb/JNI experiment because an Android UsbDeviceConnection file descriptor is not guaranteed to be a Linux usbfs descriptor.
-- Uses Android's UsbManager and UsbDeviceConnection.
-- Reads the raw USB device descriptor already exposed by Android and reports VID, PID, and configuration count.
-- Does not claim the iPhone interface and does not send USB control, bulk, interrupt, DFU, or iBoot transfers.
-- Builds as a regular Android APK without NDK or CMake.
-
-## Important status
-
-This is a read-only Android USB descriptor milestone, **not a libirecovery integration and not a Linux boot implementation**. The raw descriptor is supplied by Android's USB host stack; it is not a custom iBoot query. Device-specific compatibility must be confirmed on the Vivo Y03.
+- Uses Android UsbManager and UsbDeviceConnection.
+- Reads the standard USB device descriptor and reports VID, PID, and configuration count.
+- Adds a standard USB DFU class GETSTATUS request for an Apple iPhone 7 detected in DFU mode.
+- GETSTATUS is an IN status query. The app does not send firmware data, claim the interface, or issue state-changing DFU/iBoot requests.
+- No libirecovery integration is claimed yet. Upstream libirecovery relies on libusb throughout its device discovery and transport code; Android requires a dedicated transport adaptation.
 
 ## Safety boundary
 
