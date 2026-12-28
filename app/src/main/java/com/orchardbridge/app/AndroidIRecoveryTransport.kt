@@ -91,7 +91,9 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
     )
 
     data class RecoveryInterface(
+        val descriptorIndex: Int,
         val id: Int,
+        val alternateSetting: Int,
         val interfaceClass: Int,
         val interfaceSubclass: Int,
         val interfaceProtocol: Int,
@@ -128,7 +130,9 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
                 )
             }
             RecoveryInterface(
+                descriptorIndex = index,
                 id = intf.id,
+                alternateSetting = intf.alternateSetting,
                 interfaceClass = intf.interfaceClass,
                 interfaceSubclass = intf.interfaceSubclass,
                 interfaceProtocol = intf.interfaceProtocol,
@@ -140,7 +144,9 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
 
 
     data class RecoveryClaimInfo(
+        val descriptorIndex: Int,
         val interfaceId: Int,
+        val alternateSetting: Int,
         val bulkInAddress: Int,
         val bulkOutAddress: Int,
         val bulkInMaxPacketSize: Int,
@@ -204,7 +210,9 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
             } else {
                 Result.Success(
                     RecoveryClaimInfo(
+                        descriptorIndex = (0 until device.interfaceCount).first { device.getInterface(it) === intf },
                         interfaceId = intf.id,
+                        alternateSetting = intf.alternateSetting,
                         bulkInAddress = input.address,
                         bulkOutAddress = output.address,
                         bulkInMaxPacketSize = input.maxPacketSize,
@@ -218,6 +226,60 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
             if (claimed) {
                 try { connection.releaseInterface(intf) } catch (_: Exception) {}
             }
+            connection.close()
+        }
+    }
+
+    data class RecoveryBuildVersion(val value: String, val rawByteCount: Int)
+
+    /**
+     * Performs the fixed, read-only iBoot getenv query documented by
+     * upstream libirecovery: OUT control transfer with "getenv build-version\0",
+     * followed by an IN control transfer for the response.
+     *
+     * No arbitrary command input is accepted. No environment writes, boot
+     * commands, reset, restore, or firmware operations are exposed.
+     */
+    fun queryRecoveryBuildVersion(device: UsbDevice): Result<RecoveryBuildVersion> {
+        if (!usbManager.hasPermission(device)) {
+            return Result.Failure("USB permission is not granted")
+        }
+        if (device.vendorId != 0x05AC || device.productId != 0x1281) {
+            return Result.Failure("Device is not Apple Recovery mode (PID 0x1281)")
+        }
+
+        val connection = try {
+            usbManager.openDevice(device)
+        } catch (e: Exception) {
+            return Result.Failure("Could not open Recovery USB device: ${e.message ?: e.javaClass.simpleName}")
+        } ?: return Result.Failure("Android returned a null Recovery USB connection")
+
+        return try {
+            val command = "getenv build-version".toByteArray(Charsets.US_ASCII) + byteArrayOf(0)
+            val sent = connection.controlTransfer(
+                0x40, 0x00, 0, 0, command, command.size, 5000
+            )
+            if (sent != command.size) {
+                return Result.Failure("iBoot command transfer returned $sent bytes; expected ${command.size}")
+            }
+
+            val response = ByteArray(256)
+            val received = connection.controlTransfer(
+                0xC0, 0x00, 0, 0, response, response.size, 5000
+            )
+            if (received < 0) {
+                Result.Failure("iBoot response transfer failed: $received")
+            } else {
+                val value = if (received == 0) "" else {
+                    String(response, 0, received, Charsets.UTF_8)
+                        .trim('\u0000', '\r', '\n', ' ', '\t')
+                        .filter { it == '\t' || it.code in 0x20..0x7E }
+                }
+                Result.Success(RecoveryBuildVersion(value, received))
+            }
+        } catch (e: Exception) {
+            Result.Failure("Read-only iBoot query failed: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
             connection.close()
         }
     }
