@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import java.io.FileInputStream
+import java.nio.ByteBuffer
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -139,7 +141,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 1.3.0 • Linux image inspector", color = Muted, fontSize = 13.sp)
+                                Text("Версия 1.4.0 • автоматический разбор ISO", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -238,9 +240,9 @@ class MainActivity : ComponentActivity() {
                                         Icon(Icons.Filled.Storage, contentDescription = null, tint = Accent)
                                         Text(" Образы систем", fontWeight = FontWeight.SemiBold)
                                     }
-                                    Text("Проверка содержимого: распознавание ARM64 Linux Image, Device Tree, initramfs, ISO и ext. Файлы только читаются — запись на iPhone не выполняется.", color = Muted, fontSize = 12.sp)
+                                    Text("Выбери Linux ISO — приложение само просмотрит его каталоги и найдёт файлы ядра и initrd. Ничего отдельно искать не нужно. Файл только читается.", color = Muted, fontSize = 12.sp)
                                     Button(onClick = { picker.launch(arrayOf("application/octet-stream", "application/x-iso9660-image", "*/*")) }) {
-                                        Text("Добавить ISO / IMG")
+                                        Text("Выбрать ISO — найти ядро автоматически")
                                     }
                                     Text(selectedImageStatus, color = Accent, fontSize = 12.sp)
                                     imageReports.forEach { report ->
@@ -536,56 +538,93 @@ class MainActivity : ComponentActivity() {
             contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
                 ?.use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L } ?: -1L
         } catch (_: Exception) { -1L }
-
         val sample = try {
             contentResolver.openInputStream(uri)?.use { input ->
-                val buffer = ByteArray(65536)
-                var count = 0
-                while (count < buffer.size) {
-                    val n = input.read(buffer, count, buffer.size - count)
-                    if (n <= 0) break
-                    count += n
-                }
+                val buffer = ByteArray(65536); var count = 0
+                while (count < buffer.size) { val n = input.read(buffer, count, buffer.size - count); if (n <= 0) break; count += n }
                 buffer.copyOf(count)
             } ?: ByteArray(0)
-        } catch (error: Exception) {
-            return "$name\\nТип: не удалось прочитать файл (${error.message ?: error.javaClass.simpleName})."
+        } catch (error: Exception) { return name + "\nНе удалось прочитать файл: " + (error.message ?: error.javaClass.simpleName) }
+        fun u8(i: Int) = sample.getOrNull(i)?.toInt()?.and(255) ?: -1
+        fun ascii(offset: Int, value: String) = offset >= 0 && offset + value.length <= sample.size && value.indices.all { u8(offset + it) == value[it].code }
+        if (sample.size > 32774 && ascii(32769, "CD001")) {
+            val sizeText = if (size >= 0) "%.2f MiB".format(size / 1048576.0) else "неизвестен"
+            return name + "\nТип: Linux ISO (ISO-9660)\nРазмер: " + sizeText + "\n\n" + scanIsoContents(uri)
         }
-
-        fun u8(i: Int) = sample.getOrNull(i)?.toInt()?.and(0xFF) ?: -1
-        fun hasAscii(offset: Int, value: String): Boolean {
-            if (offset < 0 || offset + value.length > sample.size) return false
-            return value.indices.all { u8(offset + it) == value[it].code }
+        val kind = when {
+            sample.size >= 64 && u8(0) == 0x7F && ascii(1, "ELF") -> if (u8(4) == 2 && (u8(18) or (u8(19) shl 8)) == 183) "ELF AArch64" else "ELF (архитектура не подтверждена)"
+            sample.size >= 64 && u8(0x38) == 0x41 && u8(0x39) == 0x52 && u8(0x3A) == 0x4D && u8(0x3B) == 0x64 -> "Linux ARM64 Image"
+            sample.size >= 4 && u8(0) == 0xD0 && u8(1) == 0x0D && u8(2) == 0xFE && u8(3) == 0xED -> "Device Tree (DTB)"
+            sample.size >= 6 && ascii(0, "070701") -> "CPIO initramfs"
+            sample.size >= 2 && u8(0) == 0x1F && u8(1) == 0x8B -> "GZIP archive (возможный initramfs)"
+            else -> "Неизвестный формат"
         }
-        val type = when {
-            sample.size >= 64 && u8(0) == 0x7F && hasAscii(1, "ELF") -> {
-                val machine = u8(18) or (u8(19) shl 8)
-                if (u8(4) == 2 && machine == 183) "ELF 64-bit AArch64 (ARM64) executable"
-                else "ELF executable, но не подтверждён AArch64"
-            }
-            sample.size >= 64 && u8(0x38) == 0x41 && u8(0x39) == 0x52 &&
-                u8(0x3A) == 0x4D && u8(0x3B) == 0x64 -> "Linux ARM64 Image (заголовок ядра распознан)"
-            sample.size >= 4 && u8(0) == 0xD0 && u8(1) == 0x0D && u8(2) == 0xFE && u8(3) == 0xED ->
-                "Flattened Device Tree (DTB)"
-            sample.size >= 6 && hasAscii(0, "070701") -> "CPIO newc archive (возможный initramfs)"
-            sample.size >= 2 && u8(0) == 0x1F && u8(1) == 0x8B -> "GZIP archive (возможный сжатый initramfs; содержимое не распаковывалось)"
-            sample.size >= 6 && u8(0) == 0xFD && hasAscii(1, "7zXZ") -> "XZ-compressed data (возможный initramfs)"
-            sample.size >= 4 && u8(0) == 0x28 && u8(1) == 0xB5 && u8(2) == 0x2F && u8(3) == 0xFD ->
-                "Zstandard archive (возможный initramfs)"
-            sample.size > 32774 && hasAscii(32769, "CD001") -> "ISO-9660 image (архитектура не подтверждена)"
-            sample.size > 1082 && u8(1080) == 0x53 && u8(1081) == 0xEF -> "Linux ext filesystem image (ext2/3/4 signature)"
-            else -> "Неизвестный формат или неподдерживаемый контейнер"
-        }
-        val sizeText = if (size >= 0) "%.2f MiB".format(size / 1048576.0) else "размер неизвестен"
-        val next = when {
-            type.startsWith("Linux ARM64 Image") -> "Кандидат на ядро найден; отдельно нужны совместимый DTB и initramfs."
-            type == "Flattened Device Tree (DTB)" -> "DTB найден; совместимость с D10AP ещё не проверена."
-            type.contains("initramfs") || type.contains("CPIO") -> "Архив-кандидат найден; состав и ARM64 userspace ещё не проверены."
-            type.startsWith("ISO-9660") -> "Обычный ISO сам по себе не является загрузочным образом для iPhone 7."
-            else -> "Определение формата по сигнатуре, не тест загрузки."
-        }
-        return "$name\\nТип: $type\\nРазмер: $sizeText\\nРезультат: $next"
+        val sizeText = if (size >= 0) "%.2f MiB".format(size / 1048576.0) else "неизвестен"
+        return name + "\nТип: " + kind + "\nРазмер: " + sizeText + "\nЭто отдельный компонент, а не ISO. Выбери Linux ISO — приложение попробует найти ядро внутри."
     }
+
+    private fun scanIsoContents(uri: Uri): String {
+        val sector = 2048L
+        return try {
+            contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                FileInputStream(descriptor.fileDescriptor).channel.use { channel ->
+                    fun readAt(position: Long, length: Int): ByteArray? {
+                        val buffer = ByteBuffer.allocate(length); var pos = position
+                        while (buffer.hasRemaining()) { val n = channel.read(buffer, pos); if (n <= 0) return null; pos += n }
+                        return buffer.array()
+                    }
+                    fun le32(v: ByteArray, p: Int): Long = (v[p].toLong() and 255) or ((v[p+1].toLong() and 255) shl 8) or ((v[p+2].toLong() and 255) shl 16) or ((v[p+3].toLong() and 255) shl 24)
+                    val pvd = readAt(16 * sector, 2048) ?: return@use "Не удалось прочитать таблицу ISO."
+                    if (pvd[0].toInt() != 1 || String(pvd, 1, 5, Charsets.US_ASCII) != "CD001") return@use "Формат каталога ISO не распознан."
+                    val rootLen = pvd[156].toInt() and 255
+                    if (rootLen < 34) return@use "В ISO не найдена корневая папка."
+                    val root = pvd.copyOfRange(156, 156 + rootLen)
+                    val dirs = ArrayDeque<Pair<String, Pair<Long, Long>>>()
+                    dirs.add("" to (le32(root, 2) to le32(root, 10).coerceAtMost(8L * 1024 * 1024)))
+                    val paths = mutableListOf<String>(); val hints = StringBuilder(); var visited = 0
+                    while (dirs.isNotEmpty() && visited < 5000) {
+                        val (parent, bounds) = dirs.removeFirst(); val (extent, length) = bounds; var offset = 0L
+                        while (offset < length && visited < 5000) {
+                            val pos = extent * sector + offset
+                            val recLen = readAt(pos, 1)?.get(0)?.toInt()?.and(255) ?: break
+                            if (recLen == 0) { offset = ((offset / sector) + 1) * sector; continue }
+                            if (recLen < 34) break
+                            val r = readAt(pos, recLen) ?: break; val idLen = r[32].toInt() and 255
+                            if (33 + idLen > r.size) break
+                            val id = r.copyOfRange(33, 33 + idLen); val special = id.size == 1 && (id[0].toInt() == 0 || id[0].toInt() == 1)
+                            val isDir = (r[25].toInt() and 2) != 0; val name = String(id, Charsets.US_ASCII).substringBefore(";").trimEnd('.')
+                            if (!special && name.isNotBlank()) {
+                                val path = if (parent.isEmpty()) name else parent + "/" + name
+                                val childExtent = le32(r, 2); val childSize = le32(r, 10)
+                                if (isDir && parent.count { it == '/' } < 7 && childSize > 0) dirs.add(path to (childExtent to childSize.coerceAtMost(8L * 1024 * 1024)))
+                                else if (!isDir) {
+                                    val low = path.lowercase()
+                                    if (listOf("vmlinuz", "zimage", "bzimage", "initrd", "initramfs", "arm64", "aarch64", "x86_64", "amd64").any { low.contains(it) } || low.endsWith("/image") || low.endsWith(".dtb")) paths.add(path)
+                                    if (childSize in 1..65536 && (low.endsWith("grub.cfg") || low.endsWith("isolinux.cfg") || low.endsWith("/info"))) readAt(childExtent * sector, childSize.toInt())?.let { hints.append(String(it, Charsets.UTF_8).lowercase()).append("\n") }
+                                }
+                            }
+                            offset += recLen.toLong(); visited++
+                        }
+                    }
+                    val all = (paths.joinToString("\n") + "\n" + hints).lowercase()
+                    val arm = all.contains("arm64") || all.contains("aarch64"); val x86 = all.contains("amd64") || all.contains("x86_64")
+                    val kernels = paths.filter { val s = it.lowercase(); s.contains("vmlinuz") || s.contains("zimage") || s.contains("bzimage") || s.endsWith("/image") }
+                    val initrds = paths.filter { it.lowercase().contains("initrd") || it.lowercase().contains("initramfs") }
+                    val dtbs = paths.filter { it.lowercase().endsWith(".dtb") }
+                    val output = mutableListOf("Каталоги ISO просмотрены без распаковки.",
+                        "Архитектура: " + when { arm && x86 -> "есть смешанные подсказки ARM64 и x86-64"; arm -> "похоже на ARM64 / AArch64"; x86 -> "x86-64 — образ для ПК, не для iPhone 7"; else -> "не удалось определить" },
+                        "Найдено: ядро — " + kernels.size + ", initrd — " + initrds.size + ", DTB — " + dtbs.size + ".")
+                    if (kernels.isNotEmpty()) output.add("Ядро внутри ISO:\n" + kernels.take(10).joinToString("\n")) else output.add("Файл ядра по стандартным именам не найден.")
+                    if (initrds.isNotEmpty()) output.add("Initrd внутри ISO:\n" + initrds.take(10).joinToString("\n"))
+                    if (dtbs.isNotEmpty()) output.add("DTB внутри ISO:\n" + dtbs.take(10).joinToString("\n"))
+                    if (visited >= 5000) output.add("Достигнут лимит просмотра каталогов; список может быть неполным.")
+                    output.add(if (x86 && !arm) "Итог: нужен ARM64-образ, этот ISO предназначен для ПК." else if (arm) "Итог: признаки ARM64 найдены, но совместимость с iPhone 7 не доказана." else "Итог: совместимость с iPhone 7 не подтверждена.")
+                    output.joinToString("\n")
+                }
+            } ?: "Android не смог открыть ISO для чтения."
+        } catch (error: Exception) { "Ошибка чтения ISO: " + (error.message ?: error.javaClass.simpleName) }
+    }
+
     private fun displayName(uri: Uri): String? {
         return contentResolver.query(
             uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
