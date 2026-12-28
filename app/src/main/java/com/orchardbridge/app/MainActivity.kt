@@ -26,8 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cable
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,9 +38,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +50,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private const val ACTION_USB_PERMISSION = "com.orchardbridge.app.USB_PERMISSION"
+private const val APPLE_VID = 0x05AC
+private const val IPHONE7_DFU_PID = 0x1227
+private const val IPHONE_RECOVERY_PID = 0x1281
+
 private val Bg = Color(0xFF080E18)
 private val Panel = Color(0xFF121E2D)
 private val Accent = Color(0xFF65D9E8)
@@ -60,27 +64,38 @@ data class UsbRow(
     val title: String,
     val detail: String,
     val isApple: Boolean,
-    val hasPermission: Boolean
+    val hasPermission: Boolean,
+    val interfaceSummary: String
 )
 
 class MainActivity : ComponentActivity() {
     private lateinit var usbManager: UsbManager
     private val rows = mutableStateListOf<UsbRow>()
     private val imageNames = mutableStateListOf<String>()
+    private val diagnosticLog = mutableStateListOf<String>()
     private var status by mutableStateOf("Подключи iPhone кабелем USB‑C → Lightning.")
     private var selectedImageStatus by mutableStateOf("Пока нет добавленных образов.")
-    private var permissionMessage by mutableStateOf("Проверка USB пока ничего не меняет на iPhone.")
+    private var permissionMessage by mutableStateOf("Диагностика пока не отправляет USB-команды iPhone.")
+    private var probeResult by mutableStateOf("Проверка USB-канала ещё не запускалась.")
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 ACTION_USB_PERMISSION -> {
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                    status = if (granted) "Android разрешил доступ к USB-устройству." else "Доступ к USB не разрешён."
+                    status = if (granted) "Android разрешил доступ к USB-устройству." else "Android не разрешил доступ к USB-устройству."
+                    addLog(if (granted) "USB permission: granted" else "USB permission: denied")
                     refreshDevices()
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED,
-                UsbManager.ACTION_USB_DEVICE_DETACHED -> refreshDevices()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    addLog("USB device attached")
+                    refreshDevices()
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    addLog("USB device detached")
+                    probeResult = "Устройство отключено."
+                    refreshDevices()
+                }
             }
         }
     }
@@ -106,7 +121,8 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) {
                         val name = displayName(uri) ?: "Образ без имени"
                         imageNames.add(name)
-                        selectedImageStatus = "Добавлен в список: $name"
+                        selectedImageStatus = "Добавлен в каталог: $name"
+                        addLog("Image added to catalogue: $name")
                     }
                 }
                 Surface(modifier = Modifier.fillMaxSize(), color = Bg) {
@@ -118,7 +134,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("USB-проверка Vivo → iPhone. Сначала проверяем связь, затем подключаем загрузчик.", color = Muted, fontSize = 13.sp)
+                                Text("Версия 0.2.0 • диагностика USB перед интеграцией загрузчика", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -143,13 +159,38 @@ class MainActivity : ComponentActivity() {
                         }
                         items(rows, key = { it.device.deviceName }) { row ->
                             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(row.title, fontWeight = FontWeight.SemiBold)
                                     Text(row.detail, color = Muted, fontSize = 12.sp)
+                                    Text(row.interfaceSummary, color = Muted, fontSize = 11.sp)
                                     if (row.isApple && !row.hasPermission) {
                                         Button(onClick = { requestUsbPermission(row.device) }) { Text("Разрешить доступ к iPhone") }
                                     } else if (row.isApple) {
-                                        Text("USB-доступ разрешён. Устройство обнаружено.", color = Accent, fontSize = 12.sp)
+                                        Text("USB-доступ разрешён.", color = Accent, fontSize = 12.sp)
+                                        Button(onClick = { runReadOnlyUsbProbe(row.device) }) { Text("Проверить USB-канал") }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Text("Безопасная диагностика", fontWeight = FontWeight.SemiBold)
+                                    Text("Проверка только открывает USB-соединение Android и читает уже доступные дескрипторы интерфейсов. Она не отправляет команды iBoot/DFU, не прошивает и не меняет iPhone.", color = Muted, fontSize = 12.sp)
+                                    Text(probeResult, color = Accent, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Журнал диагностики", fontWeight = FontWeight.SemiBold)
+                                    if (diagnosticLog.isEmpty()) {
+                                        Text("Записи появятся после подключения и проверки.", color = Muted, fontSize = 12.sp)
+                                    } else {
+                                        diagnosticLog.asReversed().forEach { entry ->
+                                            Text("• $entry", color = Muted, fontSize = 11.sp)
+                                        }
                                     }
                                 }
                             }
@@ -161,7 +202,7 @@ class MainActivity : ComponentActivity() {
                                         Icon(Icons.Filled.Storage, contentDescription = null, tint = Accent)
                                         Text(" Образы систем", fontWeight = FontWeight.SemiBold)
                                     }
-                                    Text("Можно добавить ISO/IMG в каталог. Это пока только список файлов: приложение ещё не запускает произвольные ISO.", color = Muted, fontSize = 12.sp)
+                                    Text("Каталог пока хранит выбранные файлы для последующей проверки. Выбор ISO/IMG не запускает и не устанавливает систему.", color = Muted, fontSize = 12.sp)
                                     Button(onClick = { picker.launch(arrayOf("application/octet-stream", "application/x-iso9660-image", "*/*")) }) {
                                         Text("Добавить ISO / IMG")
                                     }
@@ -176,8 +217,8 @@ class MainActivity : ComponentActivity() {
                         item {
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1C2A3B)), shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Важно перед установкой", fontWeight = FontWeight.Bold, color = Accent)
-                                    Text("Установка Linux может изменить разметку памяти iPhone. На этом этапе приложение ничего не прошивает, не удаляет и не меняет в iOS. Сначала проверим, видит ли Vivo телефон по USB.", color = Muted, fontSize = 12.sp)
+                                    Text("Следующий этап", fontWeight = FontWeight.Bold, color = Accent)
+                                    Text("После проверки Android USB API отдельно интегрируем libirecovery и проверим безопасное чтение сведений DFU. В этой версии libirecovery ещё не встроена.", color = Muted, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -190,25 +231,75 @@ class MainActivity : ComponentActivity() {
     private fun requestUsbPermission(device: UsbDevice) {
         val intent = Intent(ACTION_USB_PERMISSION).setPackage(packageName)
         val pending = PendingIntent.getBroadcast(
-            this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            this, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         usbManager.requestPermission(device, pending)
+    }
+
+    private fun runReadOnlyUsbProbe(device: UsbDevice) {
+        if (!usbManager.hasPermission(device)) {
+            probeResult = "Нет USB-разрешения. Сначала разреши доступ к устройству."
+            return
+        }
+        try {
+            val connection = usbManager.openDevice(device)
+            if (connection == null) {
+                probeResult = "Android не смог открыть USB-канал. Переподключи кабель и повтори."
+                addLog("USB open failed: openDevice returned null")
+                return
+            }
+            connection.close()
+            val summary = describeInterfaces(device)
+            probeResult = "Успешно: Android открыл и закрыл USB-соединение. Данные iBoot не запрашивались."
+            addLog("USB channel open/close: OK")
+            addLog("Interfaces: $summary")
+        } catch (error: SecurityException) {
+            probeResult = "Android отклонил доступ: " + (error.message ?: "SecurityException")
+            addLog("USB probe security error")
+        } catch (error: Exception) {
+            probeResult = "Ошибка USB: " + (error.message ?: error.javaClass.simpleName)
+            addLog("USB probe error: " + error.javaClass.simpleName)
+        }
+    }
+
+    private fun describeInterfaces(device: UsbDevice): String {
+        if (device.interfaceCount == 0) return "интерфейсов нет"
+        return (0 until device.interfaceCount).joinToString("; ") { index ->
+            val usbInterface = device.getInterface(index)
+            "if$index class=0x%02X subclass=0x%02X protocol=0x%02X endpoints=%d".format(
+                usbInterface.interfaceClass,
+                usbInterface.interfaceSubclass,
+                usbInterface.interfaceProtocol,
+                usbInterface.endpointCount
+            )
+        }
+    }
+
+    private fun addLog(message: String) {
+        diagnosticLog.add(message)
+        while (diagnosticLog.size > 30) diagnosticLog.removeAt(0)
     }
 
     private fun refreshDevices() {
         rows.clear()
         for (device in usbManager.deviceList.values) {
-            val apple = device.vendorId == 0x05AC
+            val apple = device.vendorId == APPLE_VID
             val mode = when {
-                apple && device.productId == 0x1227 -> "Apple iPhone — DFU mode"
-                apple && device.productId == 0x1281 -> "Apple iPhone — recovery"
+                apple && device.productId == IPHONE7_DFU_PID -> "Apple iPhone — DFU mode"
+                apple && device.productId == IPHONE_RECOVERY_PID -> "Apple iPhone — Recovery"
                 apple -> "Устройство Apple"
                 else -> "USB-устройство"
             }
             val details = "VID 0x%04X • PID 0x%04X • %d интерфейс(ов) • %d конфигурация(й)".format(
                 device.vendorId, device.productId, device.interfaceCount, device.configurationCount
             )
-            rows.add(UsbRow(device, mode, details, apple, usbManager.hasPermission(device)))
+            rows.add(
+                UsbRow(
+                    device, mode, details, apple, usbManager.hasPermission(device),
+                    describeInterfaces(device)
+                )
+            )
         }
         val appleFound = rows.any { it.isApple }
         status = when {
@@ -216,17 +307,17 @@ class MainActivity : ComponentActivity() {
             rows.isNotEmpty() -> "USB работает: обнаружено " + rows.size + " устройство(а), но iPhone пока не найден."
             else -> "Ожидание USB-устройства…"
         }
-        permissionMessage = if (appleFound) {
-            "Следующий безопасный шаг — разрешить Android доступ к USB-устройству."
-        } else {
-            "Для iPhone 7 в DFU ожидается Apple VID 0x05AC / PID 0x1227."
+        permissionMessage = when {
+            !appleFound -> "Для iPhone 7 в DFU ожидается Apple VID 0x05AC / PID 0x1227."
+            rows.any { it.isApple && it.hasPermission } -> "USB-разрешение выдано. Можно выполнить безопасную проверку открытия канала."
+            else -> "Android обнаружил Apple USB. Нажми «Разрешить доступ к iPhone»."
         }
     }
 
     private fun displayName(uri: Uri): String? {
-        return contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
+        return contentResolver.query(
+            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
     }
 
     override fun onResume() {

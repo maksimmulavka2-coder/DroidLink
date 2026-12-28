@@ -1,27 +1,33 @@
-# Orchard Bridge 0.1.0
+# Orchard Bridge 0.2.0
 
-Android USB host companion for testing a direct Vivo Y03 → iPhone 7 connection before attempting a native Linux boot workflow.
+Android USB-host diagnostic companion for testing a Vivo Y03 → iPhone 7 connection before any bootloader integration.
 
-## Current milestone
+## 0.2.0
 
-- Native Android USB Host API device discovery.
-- Apple USB vendor detection and DFU/recovery product identification.
-- Android USB permission request.
-- ISO/IMG file picker catalogue (catalogue only; no arbitrary image booting yet).
-- No writes, flashing, repartitioning, jailbreak changes, or iOS modifications.
+- Detects Apple USB vendor ID 0x05AC.
+- Identifies DFU PID 0x1227 and Recovery PID 0x1281.
+- Requests Android USB permission.
+- Shows USB interface class/subclass/protocol and endpoint counts from Android device descriptors.
+- Runs a read-only Android USB open/close probe.
+- Keeps a short in-app diagnostic log.
+- Keeps the ISO/IMG picker as a catalogue only.
 
-## Hardware target
+## Safety boundary
 
-- Android host: Vivo Y03 (USB-C, OTG required).
-- Target: iPhone 7 (Apple A10).
+The USB probe only calls Android UsbManager.openDevice() and closes the connection. It does not claim interfaces, send control/bulk transfers, communicate with iBoot, send DFU commands, flash, repartition, jailbreak, or modify iOS.
+
+libirecovery is NOT included yet. Its upstream project is a C library for communication with iBoot/iBSS over USB and has native build dependencies. Android integration requires a separate NDK/JNI and USB-backend implementation; it must not be represented as complete until built and tested on the Vivo host.
+
+## Hardware
+
+- Host: Vivo Y03 / Android 16 / USB OTG.
+- Target: iPhone 7 / Apple A10.
 - Cable: USB-C to Lightning with data support.
 
-## Important limitations
+## Linux image limitation
 
-An arbitrary PC ISO cannot simply be booted natively on iPhone 7. Native boot requires an image adapted for the iPhone's ARM64/A10 hardware and its boot chain. x86/x64 images would need emulation and may be very slow.
+An arbitrary PC ISO cannot be natively booted on iPhone 7. Native boot needs an image adapted for the iPhone's ARM64/A10 hardware and boot chain. x86/x64 images require emulation and may be very slow.
 
-This first build only checks whether Android can enumerate the iPhone over USB. The host-side boot protocol is a separate engineering milestone and must be validated before any installer is added.
+## Next milestone
 
-## Build
-
-GitHub Actions workflow: .github/workflows/android.yml
+Investigate and implement a safe, read-only libirecovery device-information query over Android USB. No boot, restore, flashing, partitioning, or environment-variable writes are part of this milestone.
