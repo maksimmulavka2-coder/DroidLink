@@ -1,6 +1,13 @@
 package com.orchardbridge.app
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -28,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +54,7 @@ private val Bg = Color(0xFF080E18)
 private val Panel = Color(0xFF121E2D)
 private val Accent = Color(0xFF65D9E8)
 private val Muted = Color(0xFF9AAEC3)
+private const val USB_PERMISSION_ACTION = "com.orchardbridge.app.USB_PERMISSION"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +87,52 @@ private fun OrchardHome() {
     var isoCheck by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Выбери архив ядра и Debian ISO, чтобы проверить комплект.") }
     var busy by remember { mutableStateOf(false) }
+    val usbManager = remember { context.getSystemService(Context.USB_SERVICE) as UsbManager }
+    var usbStatus by remember { mutableStateOf("iPhone пока не подключён или USB-разрешение не запрошено.") }
+    var usbDevice by remember { mutableStateOf<UsbDevice?>(null) }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == USB_PERMISSION_ACTION) {
+                    val device = if (Build.VERSION.SDK_INT >= 33)
+                        intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                    else @Suppress("DEPRECATION") intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    usbDevice = device
+                    usbStatus = if (granted && device != null)
+                        "USB-разрешение Android выдано для iPhone (VID 05AC, PID %04X). Это доступ к USB-интерфейсу, не управление iOS.".format(device.productId)
+                    else "USB-разрешение не выдано. Проверь системный диалог Android."
+                }
+            }
+        }
+        val filter = IntentFilter(USB_PERMISSION_ACTION)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    fun requestIPhoneUsbPermission() {
+        val device = usbManager.deviceList.values.firstOrNull {
+            it.vendorId == 0x05AC && (it.productId == 0x1227 || it.productId == 0x1281)
+        }
+        if (device == null) {
+            usbDevice = null
+            usbStatus = "iPhone не найден. Подключи его кабелем USB-C—Lightning и нажми кнопку снова. Поддерживаются DFU (1227) и Recovery (1281)."
+            return
+        }
+        usbDevice = device
+        if (usbManager.hasPermission(device)) {
+            usbStatus = "Android уже выдал USB-разрешение для iPhone (PID %04X). Это не даёт приложению контроль над iOS.".format(device.productId)
+        } else {
+            val intent = Intent(USB_PERMISSION_ACTION).setPackage(context.packageName)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val pending = PendingIntent.getBroadcast(context, 1001, intent, flags)
+            usbManager.requestPermission(device, pending)
+            usbStatus = "Ожидаю системное окно Android. Подтверди доступ к USB, если оно появится."
+        }
+    }
 
     fun fileName(uri: Uri): String {
         var name = uri.lastPathSegment ?: "Файл"
@@ -145,6 +200,18 @@ private fun OrchardHome() {
                 OutlinedButton(onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://orchardlinux.org/devices/iphone-7-qualcomm/")))
                 }, modifier = Modifier.fillMaxWidth()) { Text("Страница поддержки D10") }
+            }
+        }
+
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("USB-подключение iPhone", color = Accent, fontWeight = FontWeight.SemiBold)
+                Text("Кнопка запрашивает у Android разрешение на USB-устройство Apple в DFU или Recovery. Это не разрешение на управление iOS и не снимает защиту Apple.", color = Color.White, fontSize = 13.sp)
+                Text(usbStatus, color = Muted, fontSize = 12.sp)
+                Button(onClick = { requestIPhoneUsbPermission() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Запросить USB-доступ к iPhone")
+                }
             }
         }
 
