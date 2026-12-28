@@ -10,8 +10,8 @@ android {
         applicationId = "com.orchardbridge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.7.0"
+        versionCode = 18
+        versionName = "1.7.1"
     }
     buildFeatures { compose = true }
     compileOptions {
