@@ -1,15 +1,14 @@
-# Orchard Bridge 0.7.0
+# Orchard Bridge 0.8.0
 
 Android USB-host companion for Vivo Y03 → iPhone 7.
 
-## 0.7.0 Android iRecovery transport foundation
+## 0.8.0 read-only Recovery inspection
 
-- Adds `AndroidIRecoveryTransport`, a dedicated Android USB transport layer.
-- Routes the DFU GETSTATUS read through this transport class.
-- Uses Android `UsbManager` / `UsbDeviceConnection` directly.
-- Does not pass Android's `fileDescriptor` to libusb: Android USB connection descriptors are not guaranteed to be usbfs file descriptors.
-- Current supported operation is read-only DFU GETSTATUS for Apple VID `0x05AC`, DFU PID `0x1227`.
-- This is the transport foundation for a future libirecovery port, not a completed upstream libirecovery integration. iBoot protocol support is not implemented yet.
+- Adds Recovery-mode detection for Apple VID `0x05AC`, PID `0x1281`.
+- Reads interface and endpoint metadata already exposed by Android's USB host stack.
+- Does not open or claim a Recovery interface and does not send USB transfers or iBoot commands.
+- DFU GETSTATUS remains available for Apple DFU PID `0x1227`.
+- This is still not a completed upstream `libirecovery` integration and does not yet query iBoot device information.
 
 ## Safety boundary
 
