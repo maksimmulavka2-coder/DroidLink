@@ -371,7 +371,7 @@ class MainActivity : ComponentActivity() {
                 val chip = info.chipId?.removePrefix("0x")?.removePrefix("0X")?.uppercase()
                 val board = info.boardId?.removePrefix("0x")?.removePrefix("0X")?.uppercase()
                 hardwareProfile = if (chip == "8010" && board == "08") {
-                    "Apple iPhone 7 Global\\niPhone9,1 • Board D10AP • SoC T8010 (A10)\\nСовпадение CPID/BDID подтверждено. Это аппаратная идентификация, не проверка возможности загрузки Linux."
+                    "Apple iPhone 7 Global\niPhone9,1 • Board D10AP • SoC T8010 (A10)\nСовпадение CPID/BDID подтверждено. Это аппаратная идентификация, не проверка возможности загрузки Linux."
                 } else {
                     "Обнаружены $fields, но комбинация пока отсутствует в проверенной таблице. Автоматически назначать модель нельзя."
                 }
