@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 0.7.0 • Android iRecovery transport", color = Muted, fontSize = 13.sp)
+                                Text("Версия 0.8.0 • Recovery interface inspection", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -167,11 +167,16 @@ class MainActivity : ComponentActivity() {
                                     Text(row.interfaceSummary, color = Muted, fontSize = 11.sp)
                                     if (row.isApple && !row.hasPermission) {
                                         Button(onClick = { requestUsbPermission(row.device) }) { Text("Разрешить доступ к iPhone") }
-                                    } else if (row.isApple) {
+                                    } else if (row.isApple && row.device.productId == IPHONE7_DFU_PID) {
                                         Text("USB-доступ разрешён.", color = Accent, fontSize = 12.sp)
                                         Button(onClick = { runReadOnlyUsbProbe(row.device) }) { Text("Проверить USB-канал") }
                                         OutlinedButton(onClick = { runAndroidDescriptorProbe(row.device) }) { Text("Прочитать USB-дескриптор") }
                                         OutlinedButton(onClick = { runDfuGetStatus(row.device) }) { Text("Запросить статус DFU") }
+                                    } else if (row.isApple && row.device.productId == IPHONE_RECOVERY_PID) {
+                                        Text("Обнаружен Recovery-режим. Доступ разрешён.", color = Accent, fontSize = 12.sp)
+                                        Button(onClick = { runRecoveryInterfaceInspection(row.device) }) {
+                                            Text("Проверить Recovery-интерфейсы")
+                                        }
                                     }
                                 }
                             }
@@ -289,6 +294,35 @@ class MainActivity : ComponentActivity() {
             addLog("Android descriptor read error: " + error.javaClass.simpleName)
         } finally {
             connection.close()
+        }
+    }
+
+
+    private fun runRecoveryInterfaceInspection(device: UsbDevice) {
+        val transport = AndroidIRecoveryTransport(usbManager)
+        when (val result = transport.inspectRecoveryInterfaces(device)) {
+            is AndroidIRecoveryTransport.Result.Success -> {
+                val info = result.value
+                val summary = info.interfaces.joinToString(" | ") { intf ->
+                    val endpoints = intf.endpoints.joinToString(", ") { ep ->
+                        "addr=0x%02X %s type=%d max=%d".format(
+                            ep.address,
+                            if (ep.direction == android.hardware.usb.UsbConstants.USB_DIR_IN) "IN" else "OUT",
+                            ep.type,
+                            ep.maxPacketSize
+                        )
+                    }
+                    "if${intf.id} class=0x%02X sub=0x%02X proto=0x%02X endpoints=[%s]".format(
+                        intf.interfaceClass, intf.interfaceSubclass, intf.interfaceProtocol, endpoints
+                    )
+                }
+                probeResult = "Recovery USB metadata прочитаны. Передачи данных не было."
+                addLog("Recovery interface inspection: ${summary.ifEmpty { "interfaces present, no endpoints" }}")
+            }
+            is AndroidIRecoveryTransport.Result.Failure -> {
+                probeResult = "Recovery inspection: ${result.message}"
+                addLog("Recovery inspection: ${result.message}")
+            }
         }
     }
 
