@@ -49,11 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-object NativeUsb {
-    init { System.loadLibrary("orchardbridge") }
-    external fun probeGrantedFd(fd: Int): String
-}
-
 private const val ACTION_USB_PERMISSION = "com.orchardbridge.app.USB_PERMISSION"
 private const val APPLE_VID = 0x05AC
 private const val IPHONE7_DFU_PID = 0x1227
@@ -140,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 0.4.0 • NDK / native libusb transport", color = Muted, fontSize = 13.sp)
+                                Text("Версия 0.5.0 • Android USB Host API", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -175,7 +170,7 @@ class MainActivity : ComponentActivity() {
                                     } else if (row.isApple) {
                                         Text("USB-доступ разрешён.", color = Accent, fontSize = 12.sp)
                                         Button(onClick = { runReadOnlyUsbProbe(row.device) }) { Text("Проверить USB-канал") }
-                                        OutlinedButton(onClick = { runNativeLibusbProbe(row.device) }) { Text("Проверить native libusb") }
+                                        OutlinedButton(onClick = { runAndroidDescriptorProbe(row.device) }) { Text("Прочитать USB-дескриптор") }
                                     }
                                 }
                             }
@@ -231,7 +226,7 @@ class MainActivity : ComponentActivity() {
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1C2A3B)), shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("Следующий этап", fontWeight = FontWeight.Bold, color = Accent)
-                                    Text("Добавлен ARM64 NDK-модуль с upstream libusb 1.0.27. Кнопка проверяет совместимость уже разрешённого Android USB-дескриптора с libusb. libirecovery пока не встроена; команды iBoot/DFU не выполняются.", color = Muted, fontSize = 12.sp)
+                                    Text("Проверка читает стандартный USB device descriptor, уже доступный через Android USB Host API. Интерфейсы не захватываются, USB-команды iBoot/DFU не отправляются; прошивка и изменение iPhone не выполняются.", color = Muted, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -250,7 +245,7 @@ class MainActivity : ComponentActivity() {
         usbManager.requestPermission(device, pending)
     }
 
-    private fun runNativeLibusbProbe(device: UsbDevice) {
+    private fun runAndroidDescriptorProbe(device: UsbDevice) {
         if (!usbManager.hasPermission(device)) {
             probeResult = "Сначала требуется разрешение Android USB."
             return
@@ -266,19 +261,31 @@ class MainActivity : ComponentActivity() {
             return
         }
         try {
-            val fd = connection.fileDescriptor
-            if (fd < 0) {
-                probeResult = "Android не предоставил действительный USB-дескриптор."
-            } else {
-                probeResult = NativeUsb.probeGrantedFd(fd)
-                addLog("Native libusb: $probeResult")
+            // Read descriptors already obtained by Android's USB host stack.
+            // No interface is claimed and no USB transfer is sent.
+            val raw = connection.rawDescriptors
+            if (raw == null || raw.size < 18) {
+                probeResult = "Android не вернул полный стандартный USB device descriptor."
+                addLog("Android raw descriptors unavailable or shorter than 18 bytes")
+                return
             }
-        } catch (error: UnsatisfiedLinkError) {
-            probeResult = "Native-библиотека не загружена: " + (error.message ?: "UnsatisfiedLinkError")
-            addLog("Native libusb library load failed")
+            fun u8(index: Int): Int = raw[index].toInt() and 0xFF
+            fun u16(index: Int): Int = u8(index) or (u8(index + 1) shl 8)
+            val length = u8(0)
+            val descriptorType = u8(1)
+            if (length < 18 || descriptorType != 1) {
+                probeResult = "Полученные данные не похожи на стандартный USB device descriptor."
+                addLog("Raw descriptor header unexpected: length=$length type=$descriptorType")
+                return
+            }
+            val vid = u16(8)
+            val pid = u16(10)
+            val configurations = u8(17)
+            probeResult = "Android USB descriptor OK: VID=0x%04X PID=0x%04X configurations=%d. USB-команды не отправлялись.".format(vid, pid, configurations)
+            addLog("Android raw device descriptor: VID=0x%04X PID=0x%04X configurations=%d".format(vid, pid, configurations))
         } catch (error: Exception) {
-            probeResult = "Native libusb: " + (error.message ?: error.javaClass.simpleName)
-            addLog("Native libusb probe error: " + error.javaClass.simpleName)
+            probeResult = "Чтение Android USB descriptor: " + (error.message ?: error.javaClass.simpleName)
+            addLog("Android descriptor read error: " + error.javaClass.simpleName)
         } finally {
             connection.close()
         }
