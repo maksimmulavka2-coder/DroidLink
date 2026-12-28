@@ -1,22 +1,21 @@
-# Orchard Bridge 0.2.0
+# Orchard Bridge 0.3.0
 
-Android USB-host diagnostic companion for testing a Vivo Y03 → iPhone 7 connection before any bootloader integration.
+Android USB-host diagnostic companion for testing a Vivo Y03 → iPhone 7 connection before bootloader integration.
 
-## 0.2.0
+## 0.3.0
 
-- Detects Apple USB vendor ID 0x05AC.
-- Identifies DFU PID 0x1227 and Recovery PID 0x1281.
-- Requests Android USB permission.
-- Shows USB interface class/subclass/protocol and endpoint counts from Android device descriptors.
-- Runs a read-only Android USB open/close probe.
-- Keeps a short in-app diagnostic log.
-- Keeps the ISO/IMG picker as a catalogue only.
+- Detects Apple USB VID 0x05AC, DFU PID 0x1227 and Recovery PID 0x1281.
+- Shows current Android USB permission separately from event history.
+- Adds a clear-log control so old denied events are not confused with current permission.
+- Expands interface diagnostics with endpoint address, direction, transfer type and maximum packet size.
+- Retains the read-only Android USB open/close probe.
+- Keeps ISO/IMG selection as a catalogue only.
 
 ## Safety boundary
 
-The USB probe only calls Android UsbManager.openDevice() and closes the connection. It does not claim interfaces, send control/bulk transfers, communicate with iBoot, send DFU commands, flash, repartition, jailbreak, or modify iOS.
+The probe only calls Android UsbManager.openDevice() and closes the connection. It does not claim interfaces, send control/bulk transfers, communicate with iBoot, send DFU commands, flash, repartition, jailbreak, or modify iOS.
 
-libirecovery is NOT included yet. Its upstream project is a C library for communication with iBoot/iBSS over USB and has native build dependencies. Android integration requires a separate NDK/JNI and USB-backend implementation; it must not be represented as complete until built and tested on the Vivo host.
+libirecovery is not integrated yet. Its upstream implementation is a native C library with additional dependencies and a USB backend. Android support requires a separately built NDK/JNI and USB-backend port; this app does not claim that iBoot communication is implemented.
 
 ## Hardware
 
@@ -30,4 +29,4 @@ An arbitrary PC ISO cannot be natively booted on iPhone 7. Native boot needs an 
 
 ## Next milestone
 
-Investigate and implement a safe, read-only libirecovery device-information query over Android USB. No boot, restore, flashing, partitioning, or environment-variable writes are part of this milestone.
+Port and build the native communication layer, then validate a strictly read-only device-information query on the test iPhone. No boot, restore, flashing, partitioning, or environment-variable writes are included.

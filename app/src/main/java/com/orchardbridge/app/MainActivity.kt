@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
     private var selectedImageStatus by mutableStateOf("Пока нет добавленных образов.")
     private var permissionMessage by mutableStateOf("Диагностика пока не отправляет USB-команды iPhone.")
     private var probeResult by mutableStateOf("Проверка USB-канала ещё не запускалась.")
+    private var permissionAudit by mutableStateOf("Ожидание iPhone.")
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -134,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 0.2.0 • диагностика USB перед интеграцией загрузчика", color = Muted, fontSize = 13.sp)
+                                Text("Версия 0.3.0 • аудит USB и разрешений", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -151,6 +152,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text(status, color = Color.White, fontSize = 14.sp)
                                     Text(permissionMessage, color = Muted, fontSize = 12.sp)
+                                    Text(permissionAudit, color = Accent, fontSize = 12.sp)
                                     if (rows.isEmpty()) {
                                         Text("USB-устройства не обнаружены. Проверь OTG и кабель с передачей данных.", color = Muted, fontSize = 12.sp)
                                     }
@@ -184,7 +186,12 @@ class MainActivity : ComponentActivity() {
                         item {
                             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Журнал диагностики", fontWeight = FontWeight.SemiBold)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Журнал событий", fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.weight(1f))
+                                        OutlinedButton(onClick = { diagnosticLog.clear(); addLog("Журнал очищен") }) { Text("Очистить") }
+                                    }
+                                    Text("События показаны в обратном хронологическом порядке.", color = Muted, fontSize = 11.sp)
                                     if (diagnosticLog.isEmpty()) {
                                         Text("Записи появятся после подключения и проверки.", color = Muted, fontSize = 12.sp)
                                     } else {
@@ -253,6 +260,7 @@ class MainActivity : ComponentActivity() {
             val summary = describeInterfaces(device)
             probeResult = "Успешно: Android открыл и закрыл USB-соединение. Данные iBoot не запрашивались."
             addLog("USB channel open/close: OK")
+            addLog("USB permission currently granted")
             addLog("Interfaces: $summary")
         } catch (error: SecurityException) {
             probeResult = "Android отклонил доступ: " + (error.message ?: "SecurityException")
@@ -267,11 +275,24 @@ class MainActivity : ComponentActivity() {
         if (device.interfaceCount == 0) return "интерфейсов нет"
         return (0 until device.interfaceCount).joinToString("; ") { index ->
             val usbInterface = device.getInterface(index)
-            "if$index class=0x%02X subclass=0x%02X protocol=0x%02X endpoints=%d".format(
-                usbInterface.interfaceClass,
-                usbInterface.interfaceSubclass,
-                usbInterface.interfaceProtocol,
-                usbInterface.endpointCount
+            val endpoints = (0 until usbInterface.endpointCount).joinToString(",") { epIndex ->
+                val ep = usbInterface.getEndpoint(epIndex)
+                "addr=0x%02X dir=%s type=%s max=%d".format(
+                    ep.address,
+                    if (ep.direction == android.hardware.usb.UsbConstants.USB_DIR_IN) "IN" else "OUT",
+                    when (ep.type) {
+                        android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_CONTROL -> "CONTROL"
+                        android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_ISOC -> "ISO"
+                        android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK -> "BULK"
+                        android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_INT -> "INTERRUPT"
+                        else -> "UNKNOWN"
+                    },
+                    ep.maxPacketSize
+                )
+            }
+            "if$index class=0x%02X subclass=0x%02X protocol=0x%02X endpoints=%d [%s]".format(
+                usbInterface.interfaceClass, usbInterface.interfaceSubclass,
+                usbInterface.interfaceProtocol, usbInterface.endpointCount, endpoints
             )
         }
     }
@@ -311,6 +332,14 @@ class MainActivity : ComponentActivity() {
             !appleFound -> "Для iPhone 7 в DFU ожидается Apple VID 0x05AC / PID 0x1227."
             rows.any { it.isApple && it.hasPermission } -> "USB-разрешение выдано. Можно выполнить безопасную проверку открытия канала."
             else -> "Android обнаружил Apple USB. Нажми «Разрешить доступ к iPhone»."
+        }
+        permissionAudit = when {
+            !appleFound -> "Текущее разрешение: iPhone не подключён."
+            rows.any { it.isApple && it.hasPermission } -> {
+                if (!diagnosticLog.contains("USB permission currently granted")) addLog("USB permission currently granted")
+                "Текущее разрешение Android: GRANTED."
+            }
+            else -> "Текущее разрешение Android: NOT GRANTED."
         }
     }
 
