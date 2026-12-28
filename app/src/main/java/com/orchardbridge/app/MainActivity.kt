@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 0.8.0 • Recovery interface inspection", color = Muted, fontSize = 13.sp)
+                                Text("Версия 0.9.0 • Recovery interface access test", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -176,6 +176,9 @@ class MainActivity : ComponentActivity() {
                                         Text("Обнаружен Recovery-режим. Доступ разрешён.", color = Accent, fontSize = 12.sp)
                                         Button(onClick = { runRecoveryInterfaceInspection(row.device) }) {
                                             Text("Проверить Recovery-интерфейсы")
+                                        }
+                                        OutlinedButton(onClick = { runRecoveryInterfaceClaimTest(row.device) }) {
+                                            Text("Проверить открытие интерфейса")
                                         }
                                     }
                                 }
@@ -297,6 +300,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
+
+    private fun runRecoveryInterfaceClaimTest(device: UsbDevice) {
+        val transport = AndroidIRecoveryTransport(usbManager)
+        when (val result = transport.testRecoveryInterfaceClaim(device)) {
+            is AndroidIRecoveryTransport.Result.Success -> {
+                val info = result.value
+                probeResult = "Recovery interface ${info.interfaceId}: claim/release OK. USB-передачи не выполнялись."
+                addLog(
+                    "Recovery interface claim/release OK: if${info.interfaceId} " +
+                    "bulk IN=0x%02X (%d), bulk OUT=0x%02X (%d)".format(
+                        info.bulkInAddress, info.bulkInMaxPacketSize,
+                        info.bulkOutAddress, info.bulkOutMaxPacketSize
+                    )
+                )
+            }
+            is AndroidIRecoveryTransport.Result.Failure -> {
+                probeResult = "Recovery interface access: ${result.message}"
+                addLog("Recovery interface claim test: ${result.message}")
+            }
+        }
+    }
 
     private fun runRecoveryInterfaceInspection(device: UsbDevice) {
         val transport = AndroidIRecoveryTransport(usbManager)
