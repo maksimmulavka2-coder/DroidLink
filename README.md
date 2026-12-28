@@ -1,20 +1,18 @@
-# Orchard Bridge 0.9.0
+# Orchard Bridge 1.0.0
 
 Android USB-host companion for Vivo Y03 → iPhone 7.
 
-## 0.9.0 Recovery interface access test
+## 1.0.0 — first read-only iBoot query
 
-- Reads Recovery interface and endpoint metadata from Android USB descriptors.
-- Adds a controlled claim/release test for a vendor-specific interface exposing both bulk IN and bulk OUT endpoints.
-- The test opens the USB connection, claims the interface, immediately releases it, and closes the connection.
-- No bulk transfers, iBoot commands, restore, flashing, or device-state changes are performed.
-- DFU GETSTATUS remains a read-only operation for Apple DFU PID `0x1227`.
+- Adds a fixed iBoot `getenv build-version` request in Recovery mode.
+- Uses the USB control-transfer sequence used by upstream libirecovery: OUT request carrying the NUL-terminated command, then IN request for the response.
+- The UI does not accept arbitrary iBoot commands.
+- Displays USB descriptor index, interface number, and alternate setting separately to avoid confusing repeated interface numbers.
+- Keeps the existing Recovery interface claim/release test and DFU GETSTATUS read.
 
-This is not a completed upstream `libirecovery` integration and does not yet communicate using the iBoot protocol.
+## What this does not do
 
-## Safety boundary
-
-No restore, flashing, partitioning, jailbreak, bootloader modification, environment-variable writes, firmware upload, or boot commands are included.
+This is a small Android-native read-only protocol step, **not a complete upstream libirecovery port**. It does not upload files, boot Linux, write environment variables, reboot, restore, flash, repartition, or modify the boot chain. The iBoot query is performed only when the user taps its button.
 
 ## Linux image limitation
 
