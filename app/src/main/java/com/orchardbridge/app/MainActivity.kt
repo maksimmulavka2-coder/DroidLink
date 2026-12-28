@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 0.5.0 • Android USB Host API", color = Muted, fontSize = 13.sp)
+                                Text("Версия 0.7.0 • Android iRecovery transport", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -293,61 +293,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun runDfuGetStatus(device: UsbDevice) {
-        if (!usbManager.hasPermission(device)) {
-            probeResult = "Сначала требуется разрешение Android USB."
-            return
-        }
-        if (device.vendorId != APPLE_VID || device.productId != IPHONE7_DFU_PID) {
-            probeResult = "GETSTATUS доступен только для обнаруженного iPhone 7 в DFU."
-            return
-        }
-        if (device.interfaceCount < 1) {
-            probeResult = "Устройство не предоставило DFU-интерфейс."
-            return
-        }
-        val dfuInterface = device.getInterface(0)
-        if (dfuInterface.interfaceClass != 0xFE || dfuInterface.interfaceSubclass != 0x01) {
-            probeResult = "Интерфейс не распознан как USB DFU."
-            return
-        }
-        val connection = try {
-            usbManager.openDevice(device)
-        } catch (error: Exception) {
-            probeResult = "Android USB: " + (error.message ?: error.javaClass.simpleName)
-            return
-        }
-        if (connection == null) {
-            probeResult = "Android не смог открыть USB-соединение."
-            return
-        }
-        try {
-            // USB DFU class request: GETSTATUS (IN, class, interface).
-            // Status query only: no firmware data or state-changing request.
-            val response = ByteArray(6)
-            val count = connection.controlTransfer(
-                0xA1, 0x03, 0, dfuInterface.id, response, response.size, 1500
-            )
-            if (count < 0) {
-                probeResult = "DFU GETSTATUS не принят устройством (код " + count + "). Данные не отправлялись."
-                addLog("DFU GETSTATUS returned " + count)
-            } else if (count != 6) {
-                probeResult = "DFU GETSTATUS вернул " + count + " из 6 байт. Прошивка не передавалась."
-                addLog("DFU GETSTATUS short response: " + count + " bytes")
-            } else {
-                val status = response[0].toInt() and 0xFF
-                val timeout = (response[1].toInt() and 0xFF) or
-                    ((response[2].toInt() and 0xFF) shl 8) or
-                    ((response[3].toInt() and 0xFF) shl 16)
-                val state = response[4].toInt() and 0xFF
-                val stringIndex = response[5].toInt() and 0xFF
-                probeResult = "DFU GETSTATUS OK: status=" + status + " state=" + state + " pollTimeout=" + timeout + "ms iString=" + stringIndex + ". Только чтение."
-                addLog("DFU GETSTATUS: status=" + status + " state=" + state + " pollTimeout=" + timeout + "ms iString=" + stringIndex)
+        val transport = AndroidIRecoveryTransport(usbManager)
+        when (val result = transport.getDfuStatus(device)) {
+            is AndroidIRecoveryTransport.Result.Success -> {
+                val s = result.value
+                probeResult = "Android iRecovery transport: GETSTATUS OK — status=${s.status}, state=${s.state}, pollTimeout=${s.pollTimeoutMs}ms, iString=${s.stringIndex}. Только чтение."
+                addLog("iRecovery Android transport: DFU GETSTATUS status=${s.status} state=${s.state} pollTimeout=${s.pollTimeoutMs}ms iString=${s.stringIndex}")
             }
-        } catch (error: Exception) {
-            probeResult = "DFU GETSTATUS: " + (error.message ?: error.javaClass.simpleName)
-            addLog("DFU GETSTATUS error: " + error.javaClass.simpleName)
-        } finally {
-            connection.close()
+            is AndroidIRecoveryTransport.Result.Failure -> {
+                probeResult = "Android iRecovery transport: ${result.message}"
+                addLog("iRecovery transport: ${result.message}")
+            }
         }
     }
 
