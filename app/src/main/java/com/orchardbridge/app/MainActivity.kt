@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 1.2.0 • iPhone hardware profile", color = Muted, fontSize = 13.sp)
+                                Text("Версия 1.3.0 • Linux image inspector", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
