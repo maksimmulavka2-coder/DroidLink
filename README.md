@@ -1,8 +1,12 @@
-# Orchard Bridge 1.4.0
+# Orchard Bridge 1.5.0
 
 Android USB-host companion and automatic Linux ISO inspection tool for the iPhone 7 project.
 
-## New in 1.4.0
+## New in 1.5.0
+
+- Inspects GZIP-compressed initrd candidates using a bounded in-memory scan (up to 32 MiB expanded data).
+- Reports whether Linux modules, firmware paths, init scripts and DTB-like entries appear in the inspected CPIO archive.
+- Does not extract files to storage, modify the ISO, or send anything to the iPhone.
 
 - Select a Linux ISO from Android storage; no separate kernel download is needed just to inspect the image.
 - Reads the ISO-9660 directory tree without extracting the image.
@@ -23,6 +27,7 @@ CPID 0x8010 + BDID 0x08 is identified as iPhone 7 Global (iPhone9,1), board D10A
 - Fixed read-only iBoot build-version query.
 - CPID/BDID extraction with privacy filtering.
 - Automatic ISO directory scan for kernel, initrd and DTB candidates.
+- Bounded read-only inspection of GZIP/CPIO initrd contents.
 
 ## Important limitations
 
