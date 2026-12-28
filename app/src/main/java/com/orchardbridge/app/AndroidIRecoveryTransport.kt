@@ -138,4 +138,88 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
         return Result.Success(RecoveryInfo(interfaces))
     }
 
+
+    data class RecoveryClaimInfo(
+        val interfaceId: Int,
+        val bulkInAddress: Int,
+        val bulkOutAddress: Int,
+        val bulkInMaxPacketSize: Int,
+        val bulkOutMaxPacketSize: Int
+    )
+
+    /**
+     * Opens the Android USB connection and temporarily claims the vendor
+     * interface that exposes both bulk IN and bulk OUT endpoints. No endpoint
+     * transfers or iBoot commands are sent. The interface is released before
+     * the connection is closed.
+     */
+    fun testRecoveryInterfaceClaim(device: UsbDevice): Result<RecoveryClaimInfo> {
+        if (!usbManager.hasPermission(device)) {
+            return Result.Failure("USB permission is not granted")
+        }
+        if (device.vendorId != 0x05AC || device.productId != 0x1281) {
+            return Result.Failure("Device is not Apple Recovery mode (PID 0x1281)")
+        }
+
+        var selected: android.hardware.usb.UsbInterface? = null
+        var bulkIn: android.hardware.usb.UsbEndpoint? = null
+        var bulkOut: android.hardware.usb.UsbEndpoint? = null
+
+        for (index in 0 until device.interfaceCount) {
+            val intf = device.getInterface(index)
+            if (intf.interfaceClass != 0xFF) continue
+            var candidateIn: android.hardware.usb.UsbEndpoint? = null
+            var candidateOut: android.hardware.usb.UsbEndpoint? = null
+            for (epIndex in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(epIndex)
+                if (ep.type != UsbConstants.USB_ENDPOINT_XFER_BULK) continue
+                if (ep.direction == UsbConstants.USB_DIR_IN) candidateIn = ep
+                if (ep.direction == UsbConstants.USB_DIR_OUT) candidateOut = ep
+            }
+            if (candidateIn != null && candidateOut != null) {
+                selected = intf
+                bulkIn = candidateIn
+                bulkOut = candidateOut
+                break
+            }
+        }
+
+        val intf = selected ?: return Result.Failure(
+            "No vendor-specific interface with both bulk IN and bulk OUT endpoints was found"
+        )
+        val input = bulkIn ?: return Result.Failure("Bulk IN endpoint is missing")
+        val output = bulkOut ?: return Result.Failure("Bulk OUT endpoint is missing")
+
+        val connection = try {
+            usbManager.openDevice(device)
+        } catch (e: Exception) {
+            return Result.Failure("Could not open Recovery USB device: ${e.message ?: e.javaClass.simpleName}")
+        } ?: return Result.Failure("Android returned a null Recovery USB connection")
+
+        var claimed = false
+        return try {
+            claimed = connection.claimInterface(intf, false)
+            if (!claimed) {
+                Result.Failure("Android could not claim Recovery interface ${intf.id}")
+            } else {
+                Result.Success(
+                    RecoveryClaimInfo(
+                        interfaceId = intf.id,
+                        bulkInAddress = input.address,
+                        bulkOutAddress = output.address,
+                        bulkInMaxPacketSize = input.maxPacketSize,
+                        bulkOutMaxPacketSize = output.maxPacketSize
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.Failure("Recovery interface claim failed: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            if (claimed) {
+                try { connection.releaseInterface(intf) } catch (_: Exception) {}
+            }
+            connection.close()
+        }
+    }
+
 }
