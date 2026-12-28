@@ -1,0 +1,1 @@
+Native ARM64 transport probe: builds upstream libusb 1.0.27 and attempts to wrap the Android UsbDeviceConnection FD. It performs no USB transfers and is not libirecovery integration. Android FD compatibility must be tested on the target Vivo firmware.
