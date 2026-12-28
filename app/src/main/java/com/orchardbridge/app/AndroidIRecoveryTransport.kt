@@ -168,6 +168,7 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
         }
 
         var selected: android.hardware.usb.UsbInterface? = null
+        var selectedDescriptorIndex = -1
         var bulkIn: android.hardware.usb.UsbEndpoint? = null
         var bulkOut: android.hardware.usb.UsbEndpoint? = null
 
@@ -184,6 +185,7 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
             }
             if (candidateIn != null && candidateOut != null) {
                 selected = intf
+                selectedDescriptorIndex = index
                 bulkIn = candidateIn
                 bulkOut = candidateOut
                 break
@@ -210,7 +212,7 @@ class AndroidIRecoveryTransport(private val usbManager: UsbManager) {
             } else {
                 Result.Success(
                     RecoveryClaimInfo(
-                        descriptorIndex = (0 until device.interfaceCount).first { device.getInterface(it) === intf },
+                        descriptorIndex = selectedDescriptorIndex,
                         interfaceId = intf.id,
                         alternateSetting = intf.alternateSetting,
                         bulkInAddress = input.address,
