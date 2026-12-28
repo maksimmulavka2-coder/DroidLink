@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
     private val diagnosticLog = mutableStateListOf<String>()
     private var status by mutableStateOf("Подключи iPhone кабелем USB‑C → Lightning.")
     private var selectedImageStatus by mutableStateOf("Пока нет добавленных образов.")
-    private var permissionMessage by mutableStateOf("Диагностика пока не отправляет USB-команды iPhone.")
+    private var permissionMessage by mutableStateOf("Ожидание USB-разрешения Android.")
     private var probeResult by mutableStateOf("Проверка USB-канала ещё не запускалась.")
     private var permissionAudit by mutableStateOf("Ожидание iPhone.")
 
@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
                             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                     Text("Безопасная диагностика", fontWeight = FontWeight.SemiBold)
-                                    Text("Проверка только открывает USB-соединение Android и читает уже доступные дескрипторы интерфейсов. Она не отправляет команды iBoot/DFU, не прошивает и не меняет iPhone.", color = Muted, fontSize = 12.sp)
+                                    Text("Обычная проверка читает USB-дескрипторы. Кнопка GETSTATUS отдельно отправляет только стандартный запрос чтения состояния DFU; прошивка и изменение состояния устройства не выполняются.", color = Muted, fontSize = 12.sp)
                                     Text(probeResult, color = Accent, fontSize = 13.sp)
                                 }
                             }
@@ -227,7 +227,7 @@ class MainActivity : ComponentActivity() {
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1C2A3B)), shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("Следующий этап", fontWeight = FontWeight.Bold, color = Accent)
-                                    Text("Проверка читает стандартный USB device descriptor, уже доступный через Android USB Host API. Интерфейсы не захватываются, USB-команды iBoot/DFU не отправляются; прошивка и изменение iPhone не выполняются.", color = Muted, fontSize = 12.sp)
+                                    Text("Android iRecovery transport использует UsbManager напрямую. Сейчас поддержан только стандартный DFU GETSTATUS (чтение состояния); команды записи, прошивка и изменение загрузчика не реализованы.", color = Muted, fontSize = 12.sp)
                                 }
                             }
                         }
