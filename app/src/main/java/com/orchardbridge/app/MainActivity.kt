@@ -565,64 +565,132 @@ class MainActivity : ComponentActivity() {
 
     private fun scanIsoContents(uri: Uri): String {
         val sector = 2048L
+        data class IsoFile(val path: String, val offset: Long, val size: Long)
         return try {
             contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
                 FileInputStream(descriptor.fileDescriptor).channel.use { channel ->
                     fun readAt(position: Long, length: Int): ByteArray? {
-                        val buffer = ByteBuffer.allocate(length); var pos = position
-                        while (buffer.hasRemaining()) { val n = channel.read(buffer, pos); if (n <= 0) return null; pos += n }
+                        if (position < 0 || length < 0 || position + length > channel.size()) return null
+                        val buffer = ByteBuffer.allocate(length)
+                        var pos = position
+                        while (buffer.hasRemaining()) {
+                            val n = channel.read(buffer, pos)
+                            if (n <= 0) return null
+                            pos += n
+                        }
                         return buffer.array()
                     }
-                    fun le32(v: ByteArray, p: Int): Long = (v[p].toLong() and 255) or ((v[p+1].toLong() and 255) shl 8) or ((v[p+2].toLong() and 255) shl 16) or ((v[p+3].toLong() and 255) shl 24)
+                    fun le32(v: ByteArray, p: Int): Long =
+                        (v[p].toLong() and 255) or ((v[p + 1].toLong() and 255) shl 8) or
+                        ((v[p + 2].toLong() and 255) shl 16) or ((v[p + 3].toLong() and 255) shl 24)
+
                     val pvd = readAt(16 * sector, 2048) ?: return@use "Не удалось прочитать таблицу ISO."
-                    if (pvd[0].toInt() != 1 || String(pvd, 1, 5, Charsets.US_ASCII) != "CD001") return@use "Формат каталога ISO не распознан."
+                    if (pvd[0].toInt() != 1 || String(pvd, 1, 5, Charsets.US_ASCII) != "CD001")
+                        return@use "Формат каталога ISO не распознан."
                     val rootLen = pvd[156].toInt() and 255
                     if (rootLen < 34) return@use "В ISO не найдена корневая папка."
                     val root = pvd.copyOfRange(156, 156 + rootLen)
                     val dirs = ArrayDeque<Pair<String, Pair<Long, Long>>>()
                     dirs.add("" to (le32(root, 2) to le32(root, 10).coerceAtMost(8L * 1024 * 1024)))
-                    val paths = mutableListOf<String>(); val hints = StringBuilder(); var visited = 0
+                    val files = mutableListOf<IsoFile>()
+                    val hints = StringBuilder()
+                    var visited = 0
+
                     while (dirs.isNotEmpty() && visited < 5000) {
-                        val (parent, bounds) = dirs.removeFirst(); val (extent, length) = bounds; var offset = 0L
+                        val (parent, bounds) = dirs.removeFirst()
+                        val (extent, length) = bounds
+                        var offset = 0L
                         while (offset < length && visited < 5000) {
                             val pos = extent * sector + offset
                             val recLen = readAt(pos, 1)?.get(0)?.toInt()?.and(255) ?: break
-                            if (recLen == 0) { offset = ((offset / sector) + 1) * sector; continue }
+                            if (recLen == 0) {
+                                offset = ((offset / sector) + 1) * sector
+                                continue
+                            }
                             if (recLen < 34) break
-                            val r = readAt(pos, recLen) ?: break; val idLen = r[32].toInt() and 255
+                            val r = readAt(pos, recLen) ?: break
+                            val idLen = r[32].toInt() and 255
                             if (33 + idLen > r.size) break
-                            val id = r.copyOfRange(33, 33 + idLen); val special = id.size == 1 && (id[0].toInt() == 0 || id[0].toInt() == 1)
-                            val isDir = (r[25].toInt() and 2) != 0; val name = String(id, Charsets.US_ASCII).substringBefore(";").trimEnd('.')
+                            val id = r.copyOfRange(33, 33 + idLen)
+                            val special = id.size == 1 && (id[0].toInt() == 0 || id[0].toInt() == 1)
+                            val isDir = (r[25].toInt() and 2) != 0
+                            val name = String(id, Charsets.US_ASCII).substringBefore(";").trimEnd('.')
                             if (!special && name.isNotBlank()) {
                                 val path = if (parent.isEmpty()) name else parent + "/" + name
-                                val childExtent = le32(r, 2); val childSize = le32(r, 10)
-                                if (isDir && parent.count { it == '/' } < 7 && childSize > 0) dirs.add(path to (childExtent to childSize.coerceAtMost(8L * 1024 * 1024)))
-                                else if (!isDir) {
+                                val childExtent = le32(r, 2)
+                                val childSize = le32(r, 10)
+                                if (isDir && parent.count { it == '/' } < 7 && childSize > 0) {
+                                    dirs.add(path to (childExtent to childSize.coerceAtMost(8L * 1024 * 1024)))
+                                } else if (!isDir) {
                                     val low = path.lowercase()
-                                    if (listOf("vmlinuz", "zimage", "bzimage", "initrd", "initramfs", "arm64", "aarch64", "x86_64", "amd64").any { low.contains(it) } || low.endsWith("/image") || low.endsWith(".dtb")) paths.add(path)
-                                    if (childSize in 1..65536 && (low.endsWith("grub.cfg") || low.endsWith("isolinux.cfg") || low.endsWith("/info"))) readAt(childExtent * sector, childSize.toInt())?.let { hints.append(String(it, Charsets.UTF_8).lowercase()).append("\n") }
+                                    val candidate = listOf("vmlinuz", "zimage", "bzimage", "initrd", "initramfs").any { low.contains(it) } ||
+                                        low.endsWith("/image") || low.endsWith(".dtb")
+                                    if (candidate) files.add(IsoFile(path, childExtent * sector, childSize))
+                                    if (childSize in 1..65536 &&
+                                        (low.endsWith("grub.cfg") || low.endsWith("isolinux.cfg") || low.endsWith("/info"))) {
+                                        readAt(childExtent * sector, childSize.toInt())?.let {
+                                            hints.append(String(it, Charsets.UTF_8).lowercase()).append("\n")
+                                        }
+                                    }
                                 }
                             }
-                            offset += recLen.toLong(); visited++
+                            offset += recLen.toLong()
+                            visited++
                         }
                     }
-                    val all = (paths.joinToString("\n") + "\n" + hints).lowercase()
-                    val arm = all.contains("arm64") || all.contains("aarch64"); val x86 = all.contains("amd64") || all.contains("x86_64")
-                    val kernels = paths.filter { val s = it.lowercase(); s.contains("vmlinuz") || s.contains("zimage") || s.contains("bzimage") || s.endsWith("/image") }
-                    val initrds = paths.filter { it.lowercase().contains("initrd") || it.lowercase().contains("initramfs") }
-                    val dtbs = paths.filter { it.lowercase().endsWith(".dtb") }
-                    val output = mutableListOf("Каталоги ISO просмотрены без распаковки.",
-                        "Архитектура: " + when { arm && x86 -> "есть смешанные подсказки ARM64 и x86-64"; arm -> "похоже на ARM64 / AArch64"; x86 -> "x86-64 — образ для ПК, не для iPhone 7"; else -> "не удалось определить" },
-                        "Найдено: ядро — " + kernels.size + ", initrd — " + initrds.size + ", DTB — " + dtbs.size + ".")
-                    if (kernels.isNotEmpty()) output.add("Ядро внутри ISO:\n" + kernels.take(10).joinToString("\n")) else output.add("Файл ядра по стандартным именам не найден.")
-                    if (initrds.isNotEmpty()) output.add("Initrd внутри ISO:\n" + initrds.take(10).joinToString("\n"))
-                    if (dtbs.isNotEmpty()) output.add("DTB внутри ISO:\n" + dtbs.take(10).joinToString("\n"))
+
+                    val allNames = (files.joinToString("\n") { it.path } + "\n" + hints).lowercase()
+                    val arm = allNames.contains("arm64") || allNames.contains("aarch64")
+                    val x86 = allNames.contains("amd64") || allNames.contains("x86_64")
+                    val kernels = files.filter {
+                        val s = it.path.lowercase()
+                        s.contains("vmlinuz") || s.contains("zimage") || s.contains("bzimage") || s.endsWith("/image")
+                    }
+                    val initrds = files.filter {
+                        it.path.lowercase().contains("initrd") || it.path.lowercase().contains("initramfs")
+                    }
+                    val dtbs = files.filter { it.path.lowercase().endsWith(".dtb") }
+
+                    fun describe(file: IsoFile): String {
+                        val head = readAt(file.offset, minOf(4096L, file.size).toInt()) ?: ByteArray(0)
+                        fun b(i: Int) = head.getOrNull(i)?.toInt()?.and(255) ?: -1
+                        val format = when {
+                            head.size >= 4 && b(0) == 0x1F && b(1) == 0x8B -> "GZIP-сжатый поток"
+                            head.size >= 4 && b(0) == 0xD0 && b(1) == 0x0D && b(2) == 0xFE && b(3) == 0xED -> "DTB/FDT"
+                            head.size >= 6 && String(head, 0, 6, Charsets.US_ASCII) == "070701" -> "CPIO newc"
+                            head.size >= 0x3C && b(0x38) == 0x41 && b(0x39) == 0x52 && b(0x3A) == 0x4D && b(0x3B) == 0x64 -> "Linux ARM64 Image"
+                            else -> "формат по заголовку не определён"
+                        }
+                        return file.path + " — " + "%.2f".format(file.size / 1048576.0) + " MiB; " + format
+                    }
+
+                    val output = mutableListOf(
+                        "Каталоги ISO просмотрены без распаковки.",
+                        "Архитектура: " + when {
+                            arm && x86 -> "есть смешанные подсказки ARM64 и x86-64"
+                            arm -> "похоже на ARM64 / AArch64"
+                            x86 -> "x86-64 — образ для ПК, не для iPhone 7"
+                            else -> "не удалось определить"
+                        },
+                        "Найдено: ядро — " + kernels.size + ", initrd — " + initrds.size + ", DTB — " + dtbs.size + "."
+                    )
+                    if (kernels.isNotEmpty()) output.add("Проверка заголовков ядра:\n" + kernels.take(10).joinToString("\n") { describe(it) })
+                    else output.add("Файл ядра по стандартным именам не найден.")
+                    if (initrds.isNotEmpty()) output.add("Проверка заголовков initrd:\n" + initrds.take(10).joinToString("\n") { describe(it) })
+                    if (dtbs.isNotEmpty()) output.add("DTB внутри ISO:\n" + dtbs.take(10).joinToString("\n") { describe(it) })
+                    else output.add("DTB: не найден. Для iPhone 7 потребуется отдельно подтвердить наличие совместимого device tree.")
                     if (visited >= 5000) output.add("Достигнут лимит просмотра каталогов; список может быть неполным.")
-                    output.add(if (x86 && !arm) "Итог: нужен ARM64-образ, этот ISO предназначен для ПК." else if (arm) "Итог: признаки ARM64 найдены, но совместимость с iPhone 7 не доказана." else "Итог: совместимость с iPhone 7 не подтверждена.")
+                    output.add(
+                        if (x86 && !arm) "Итог: нужен ARM64-образ, этот ISO предназначен для ПК."
+                        else if (arm) "Итог: ARM64-компоненты найдены. Проверка заголовков не подтверждает совместимость или возможность загрузки на iPhone 7."
+                        else "Итог: совместимость с iPhone 7 не подтверждена."
+                    )
                     output.joinToString("\n")
                 }
             } ?: "Android не смог открыть ISO для чтения."
-        } catch (error: Exception) { "Ошибка чтения ISO: " + (error.message ?: error.javaClass.simpleName) }
+        } catch (error: Exception) {
+            "Ошибка чтения ISO: " + (error.message ?: error.javaClass.simpleName)
+        }
     }
 
     private fun displayName(uri: Uri): String? {
