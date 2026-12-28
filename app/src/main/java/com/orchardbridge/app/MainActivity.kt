@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 0.9.0 • Recovery interface access test", color = Muted, fontSize = 13.sp)
+                                Text("Версия 1.0.0 • Read-only iBoot query", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -179,6 +179,9 @@ class MainActivity : ComponentActivity() {
                                         }
                                         OutlinedButton(onClick = { runRecoveryInterfaceClaimTest(row.device) }) {
                                             Text("Проверить открытие интерфейса")
+                                        }
+                                        OutlinedButton(onClick = { runRecoveryBuildVersionQuery(row.device) }) {
+                                            Text("Прочитать build-version iBoot")
                                         }
                                     }
                                 }
@@ -307,9 +310,9 @@ class MainActivity : ComponentActivity() {
         when (val result = transport.testRecoveryInterfaceClaim(device)) {
             is AndroidIRecoveryTransport.Result.Success -> {
                 val info = result.value
-                probeResult = "Recovery interface ${info.interfaceId}: claim/release OK. USB-передачи не выполнялись."
+                probeResult = "Recovery interface ${info.interfaceId} (descriptor #${info.descriptorIndex}, alt ${info.alternateSetting}): claim/release OK. Bulk-передачи не выполнялись."
                 addLog(
-                    "Recovery interface claim/release OK: if${info.interfaceId} " +
+                    "Recovery interface claim/release OK: descriptor #${info.descriptorIndex}, if${info.interfaceId}, alt=${info.alternateSetting} " +
                     "bulk IN=0x%02X (%d), bulk OUT=0x%02X (%d)".format(
                         info.bulkInAddress, info.bulkInMaxPacketSize,
                         info.bulkOutAddress, info.bulkOutMaxPacketSize
@@ -319,6 +322,26 @@ class MainActivity : ComponentActivity() {
             is AndroidIRecoveryTransport.Result.Failure -> {
                 probeResult = "Recovery interface access: ${result.message}"
                 addLog("Recovery interface claim test: ${result.message}")
+            }
+        }
+    }
+
+
+    private fun runRecoveryBuildVersionQuery(device: UsbDevice) {
+        val transport = AndroidIRecoveryTransport(usbManager)
+        when (val result = transport.queryRecoveryBuildVersion(device)) {
+            is AndroidIRecoveryTransport.Result.Success -> {
+                val info = result.value
+                probeResult = if (info.value.isBlank()) {
+                    "iBoot ответил на getenv build-version, но вернул пустое значение."
+                } else {
+                    "iBoot build-version: ${info.value}"
+                }
+                addLog("Read-only iBoot getenv build-version: '${info.value}' (${info.rawByteCount} bytes)")
+            }
+            is AndroidIRecoveryTransport.Result.Failure -> {
+                probeResult = "iBoot read-only query: ${result.message}"
+                addLog("iBoot getenv build-version failed: ${result.message}")
             }
         }
     }
@@ -337,7 +360,7 @@ class MainActivity : ComponentActivity() {
                             ep.maxPacketSize
                         )
                     }
-                    "if${intf.id} class=0x%02X sub=0x%02X proto=0x%02X endpoints=[%s]".format(
+                    "descriptor #${intf.descriptorIndex}, if${intf.id}, alt=${intf.alternateSetting} class=0x%02X sub=0x%02X proto=0x%02X endpoints=[%s]".format(
                         intf.interfaceClass, intf.interfaceSubclass, intf.interfaceProtocol, endpoints
                     )
                 }
