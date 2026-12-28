@@ -50,9 +50,6 @@ jobs:
     name: Build Apple A10 kernel, D10 DTB and modules
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    env:
-      ORCHARD_KERNEL_JOBS: "2"
-      ORCHARD_CACHE_DIR: ${{ runner.temp }}/orchard-cache
     steps:
       - name: Install build tools
         run: |
@@ -67,6 +64,8 @@ jobs:
       - name: Build D10 kernel, device tree and modules
         working-directory: orchard
         run: |
+          export ORCHARD_KERNEL_JOBS=2
+          export ORCHARD_CACHE_DIR="$RUNNER_TEMP/orchard-cache"
           mkdir -p "$GITHUB_WORKSPACE/out"
           ./kernel/build d10 --output "$GITHUB_WORKSPACE/out/d10"
       - name: Write build manifest and checksums
