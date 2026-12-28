@@ -97,7 +97,7 @@ private fun OrchardHome() {
                 Text("GitHub Actions собирает ядро Orchard для платформы Apple 16K, DTB именно для D10 и модули ядра. Исходники берутся из официального OrchardLinux/linux по зафиксированной версии проекта.", color = Color.White, fontSize = 13.sp)
                 Text("Результат сборки: Image.gz, d10.dtb, каталог модулей, конфигурация и версия ядра.", color = Muted, fontSize = 12.sp)
                 Button(onClick = {
-                    open("https://github.com/maksimmulavka2-coder/DroidLink/actions/workflows/d10-kernel.yml")
+                    open("https://github.com/maksimmulavka2-coder/DroidLink/actions/workflows/android.yml")
                 }, modifier = Modifier.fillMaxWidth()) {
                     Text("Открыть сборку ядра D10")
                 }
