@@ -49,6 +49,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+object NativeUsb {
+    init { System.loadLibrary("orchardbridge") }
+    external fun probeGrantedFd(fd: Int): String
+}
+
 private const val ACTION_USB_PERMISSION = "com.orchardbridge.app.USB_PERMISSION"
 private const val APPLE_VID = 0x05AC
 private const val IPHONE7_DFU_PID = 0x1227
@@ -135,7 +140,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 0.3.0 • аудит USB и разрешений", color = Muted, fontSize = 13.sp)
+                                Text("Версия 0.4.0 • NDK / native libusb transport", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -170,6 +175,7 @@ class MainActivity : ComponentActivity() {
                                     } else if (row.isApple) {
                                         Text("USB-доступ разрешён.", color = Accent, fontSize = 12.sp)
                                         Button(onClick = { runReadOnlyUsbProbe(row.device) }) { Text("Проверить USB-канал") }
+                                        OutlinedButton(onClick = { runNativeLibusbProbe(row.device) }) { Text("Проверить native libusb") }
                                     }
                                 }
                             }
@@ -225,7 +231,7 @@ class MainActivity : ComponentActivity() {
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1C2A3B)), shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("Следующий этап", fontWeight = FontWeight.Bold, color = Accent)
-                                    Text("После проверки Android USB API отдельно интегрируем libirecovery и проверим безопасное чтение сведений DFU. В этой версии libirecovery ещё не встроена.", color = Muted, fontSize = 12.sp)
+                                    Text("Добавлен ARM64 NDK-модуль с upstream libusb 1.0.27. Кнопка проверяет совместимость уже разрешённого Android USB-дескриптора с libusb. libirecovery пока не встроена; команды iBoot/DFU не выполняются.", color = Muted, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -242,6 +248,35 @@ class MainActivity : ComponentActivity() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         usbManager.requestPermission(device, pending)
+    }
+
+    private fun runNativeLibusbProbe(device: UsbDevice) {
+        if (!usbManager.hasPermission(device)) {
+            probeResult = "Сначала требуется разрешение Android USB."
+            return
+        }
+        try {
+            val connection = usbManager.openDevice(device)
+            if (connection == null) {
+                probeResult = "Android не смог открыть USB-соединение."
+                return
+            }
+            connection.use {
+                val fd = it.fileDescriptor
+                if (fd < 0) {
+                    probeResult = "Android не предоставил действительный USB-дескриптор."
+                    return
+                }
+                probeResult = NativeUsb.probeGrantedFd(fd)
+                addLog("Native libusb: $probeResult")
+            }
+        } catch (error: UnsatisfiedLinkError) {
+            probeResult = "Native-библиотека не загружена: " + (error.message ?: "UnsatisfiedLinkError")
+            addLog("Native libusb library load failed")
+        } catch (error: Exception) {
+            probeResult = "Native libusb: " + (error.message ?: error.javaClass.simpleName)
+            addLog("Native libusb probe error: " + error.javaClass.simpleName)
+        }
     }
 
     private fun runReadOnlyUsbProbe(device: UsbDevice) {
