@@ -45,3 +45,51 @@ jobs:
           name: Orchard-Bridge-1.6.0-Android-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  build-d10-kernel:
+    name: Build Apple A10 kernel, D10 DTB and modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ORCHARD_KERNEL_JOBS: "2"
+      ORCHARD_CACHE_DIR: ${{ runner.temp }}/orchard-cache
+    steps:
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git podman python3
+      - name: Checkout Orchard build recipes
+        uses: actions/checkout@v4
+        with:
+          repository: OrchardLinux/orchard
+          ref: main
+          path: orchard
+      - name: Build D10 kernel, device tree and modules
+        working-directory: orchard
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          ./kernel/build d10 --output "$GITHUB_WORKSPACE/out/d10"
+      - name: Write build manifest and checksums
+        run: |
+          {
+            echo "Target: iPhone 7 Qualcomm (D10 / iPhone9,1 / T8010)"
+            echo "Orchard recipes commit: $(git -C orchard rev-parse HEAD)"
+            echo "Kernel source lock:"
+            cat orchard/kernel/upstream.lock
+            echo "Built at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Kernel components only; no installer or boot payload."
+          } > out/d10/BUILD-INFO.txt
+          cd out/d10
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          cd "$GITHUB_WORKSPACE"
+          tar -czf orchard-d10-kernel.tar.gz -C out d10
+      - name: Upload D10 kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orchard-D10-Linux-kernel
+          path: |
+            orchard-d10-kernel.tar.gz
+            out/d10/BUILD-INFO.txt
+            out/d10/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
