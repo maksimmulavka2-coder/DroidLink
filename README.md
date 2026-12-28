@@ -1,38 +1,42 @@
-# Orchard Bridge 1.5.0
+# Orchard Bridge 1.6.0
 
-Android USB-host companion and automatic Linux ISO inspection tool for the iPhone 7 project.
+Android companion for preparing Linux components for the iPhone 7 Qualcomm (D10).
 
-## New in 1.5.0
+## 1.6.0
 
-- Inspects GZIP-compressed initrd candidates using a bounded in-memory scan (up to 32 MiB expanded data).
-- Reports whether Linux modules, firmware paths, init scripts and DTB-like entries appear in the inspected CPIO archive.
-- Does not extract files to storage, modify the ISO, or send anything to the iPhone.
+- Replaced the diagnostic-first home screen with a Linux preparation dashboard.
+- Added a dedicated GitHub Actions workflow that builds Orchard's Apple 16K kernel platform for device D10.
+- The workflow compiles the kernel image, D10 device tree, and kernel modules from the official OrchardLinux source lock.
+- Publishes a tar.gz artifact with build information and SHA-256 checksums.
 
-- Select a Linux ISO from Android storage; no separate kernel download is needed just to inspect the image.
-- Reads the ISO-9660 directory tree without extracting the image.
-- Searches common paths and filenames for kernel candidates (vmlinuz, Image, zImage, bzImage), initrd/initramfs and DTB files.
-- Reads small boot configuration text files for architecture hints such as ARM64/AArch64 or x86-64.
-- Reports candidate paths and warns when the image appears to target a regular x86-64 PC.
-- File access is read-only; the ISO is not modified or unpacked.
+## Target
 
-## Recognized hardware
+- Device: iPhone 7 Qualcomm, iPhone9,1
+- Board: D10
+- SoC: Apple A10 / T8010
+- Kernel platform: apple-16k
+- Device tree: t8010-d10
 
-CPID 0x8010 + BDID 0x08 is identified as iPhone 7 Global (iPhone9,1), board D10AP, SoC T8010 / A10.
+## Build the Linux kernel components
 
-## Current capabilities
+Open the **Orchard D10 Linux kernel** workflow in GitHub Actions. The workflow builds the kernel and D10 device tree from the official Orchard recipes and publishes the artifact **Orchard-D10-Linux-kernel**.
 
-- Apple USB VID/PID detection for DFU and Recovery.
-- DFU GETSTATUS read-only query.
-- Recovery interface and endpoint metadata inspection.
-- Fixed read-only iBoot build-version query.
-- CPID/BDID extraction with privacy filtering.
-- Automatic ISO directory scan for kernel, initrd and DTB candidates.
-- Bounded read-only inspection of GZIP/CPIO initrd contents.
+The artifact contains:
+- `Image.gz` — ARM64 Linux kernel image
+- `d10.dtb` — device tree for iPhone 7 Qualcomm
+- `dtbs/` — platform device trees
+- `lib/modules/` — staged kernel modules
+- `config`, `kernel.release`, `BUILD-INFO.txt`, `SHA256SUMS`
 
-## Important limitations
+## Debian ISO
 
-This app does **not** boot Linux or modify the iPhone. It does not upload boot payloads, change iBoot or the boot chain, repartition, restore, flash or reboot the device. Most desktop Linux ISOs are x86-64 and cannot be booted natively on the ARM64 iPhone 7.
+Keep the existing Debian 13 ARM64 ISO. It is a possible userspace/root-filesystem base; it does not need to be downloaded again. The Debian installer kernel in that ISO is generic and is not a replacement for the D10-specific Orchard kernel.
 
-The ISO scanner only locates likely files and reads architecture hints. It does not prove that a kernel or DTB supports D10AP. Native Linux still requires an iPhone-7-compatible ARM64 kernel, device tree, initramfs/root filesystem and a supported boot path.
+## Important limits
 
-All iPhone USB operations remain read-only. No firmware or boot-chain changes are performed.
+This project currently prepares Linux kernel components only. The artifact is not a complete bootable installation and does not include an installer or boot payload. The Android app does not repartition, flash, restore, reboot, or modify the iPhone's boot chain. Building a kernel and DTB does not by itself prove that Linux can be installed or started from this app.
+
+Orchard's device documentation and source recipes are maintained by OrchardLinux:
+- https://orchardlinux.org/devices/iphone-7-qualcomm/
+- https://github.com/OrchardLinux/orchard
+- https://github.com/OrchardLinux/linux
