@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private var permissionMessage by mutableStateOf("Ожидание USB-разрешения Android.")
     private var probeResult by mutableStateOf("Проверка USB-канала ещё не запускалась.")
     private var permissionAudit by mutableStateOf("Ожидание iPhone.")
+    private var hardwareProfile by mutableStateOf("Модель iPhone пока не определена. Подключи устройство в Recovery и нажми «Определить CPID / BDID».")
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -135,7 +136,7 @@ class MainActivity : ComponentActivity() {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("ORCHARD BRIDGE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text("Linux для iPhone 7", fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                                Text("Версия 1.1.0 • Read-only hardware identity", color = Muted, fontSize = 13.sp)
+                                Text("Версия 1.2.0 • iPhone hardware profile", color = Muted, fontSize = 13.sp)
                             }
                         }
                         item {
@@ -156,6 +157,15 @@ class MainActivity : ComponentActivity() {
                                     if (rows.isEmpty()) {
                                         Text("USB-устройства не обнаружены. Проверь OTG и кабель с передачей данных.", color = Muted, fontSize = 12.sp)
                                     }
+                                }
+                            }
+                        }
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Профиль устройства", fontWeight = FontWeight.SemiBold, color = Accent)
+                                    Text(hardwareProfile, color = Color.White, fontSize = 13.sp)
+                                    Text("Цель проекта: подготовка ARM64-окружения для A10. Распознавание платы ещё не означает, что загрузка Linux уже поддерживается.", color = Muted, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -358,8 +368,16 @@ class MainActivity : ComponentActivity() {
                     info.chipId?.let { add("CPID=0x$it") }
                     info.boardId?.let { add("BDID=0x$it") }
                 }.joinToString(", ")
+                val chip = info.chipId?.removePrefix("0x")?.removePrefix("0X")?.uppercase()
+                val board = info.boardId?.removePrefix("0x")?.removePrefix("0X")?.uppercase()
+                hardwareProfile = if (chip == "8010" && board == "08") {
+                    "Apple iPhone 7 Global\\niPhone9,1 • Board D10AP • SoC T8010 (A10)\\nСовпадение CPID/BDID подтверждено. Это аппаратная идентификация, не проверка возможности загрузки Linux."
+                } else {
+                    "Обнаружены $fields, но комбинация пока отсутствует в проверенной таблице. Автоматически назначать модель нельзя."
+                }
                 probeResult = "Аппаратные поля Recovery: $fields"
                 addLog("Read-only USB identity fields: $fields (raw descriptor not retained)")
+                addLog("Hardware profile: " + if (chip == "8010" && board == "08") "iPhone9,1 / D10AP / T8010" else "unknown combination")
             }
             is AndroidIRecoveryTransport.Result.Failure -> {
                 probeResult = "Чтение аппаратных полей: ${result.message}"
