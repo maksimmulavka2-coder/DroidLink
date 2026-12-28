@@ -255,18 +255,21 @@ class MainActivity : ComponentActivity() {
             probeResult = "Сначала требуется разрешение Android USB."
             return
         }
+        val connection = try {
+            usbManager.openDevice(device)
+        } catch (error: Exception) {
+            probeResult = "Android USB: " + (error.message ?: error.javaClass.simpleName)
+            return
+        }
+        if (connection == null) {
+            probeResult = "Android не смог открыть USB-соединение."
+            return
+        }
         try {
-            val connection = usbManager.openDevice(device)
-            if (connection == null) {
-                probeResult = "Android не смог открыть USB-соединение."
-                return
-            }
-            connection.use {
-                val fd = it.fileDescriptor
-                if (fd < 0) {
-                    probeResult = "Android не предоставил действительный USB-дескриптор."
-                    return
-                }
+            val fd = connection.fileDescriptor
+            if (fd < 0) {
+                probeResult = "Android не предоставил действительный USB-дескриптор."
+            } else {
                 probeResult = NativeUsb.probeGrantedFd(fd)
                 addLog("Native libusb: $probeResult")
             }
@@ -276,6 +279,8 @@ class MainActivity : ComponentActivity() {
         } catch (error: Exception) {
             probeResult = "Native libusb: " + (error.message ?: error.javaClass.simpleName)
             addLog("Native libusb probe error: " + error.javaClass.simpleName)
+        } finally {
+            connection.close()
         }
     }
 
