@@ -1,25 +1,32 @@
-# Orchard Bridge 1.1.0
+# Orchard Bridge 1.2.0
 
 Android USB-host companion for Vivo Y03 → iPhone 7.
 
-## 1.1.0 — read-only hardware identity
+## 1.2.0 — hardware profile recognition
 
-- Adds extraction of CPID and BDID from Android's Recovery USB string descriptor.
-- Only non-unique hardware-family fields are displayed. The raw descriptor is not logged or retained because it may also contain unique identifiers.
-- Keeps the fixed, read-only iBoot getenv build-version request.
-- No arbitrary iBoot command input is exposed.
+- Recognizes the verified hardware identity CPID 0x8010 + BDID 0x08 as iPhone 7 Global (iPhone9,1), board D10AP, SoC T8010 / A10.
+- Shows the detected hardware profile in the main screen.
+- Unknown CPID/BDID combinations remain explicitly unknown; the app does not guess a model.
+- Keeps the existing read-only Recovery and DFU inspection functions.
 
-## Existing read-only checks
+## Project direction
+
+The target is a lightweight ARM64 Linux environment for the iPhone 7 A10 platform. The next engineering work is platform feasibility: kernel/device-tree support, display, storage, USB and power management. The Android app is the host/controller; it is not itself an iPhone Linux bootloader.
+
+## Current capabilities
 
 - Apple USB VID/PID detection for DFU and Recovery.
-- DFU GETSTATUS.
-- Recovery interface and endpoint metadata.
-- Recovery interface claim/release check (no bulk data transfer).
-- Fixed iBoot build-version query.
-- CPID/BDID extraction from the USB string descriptor.
+- DFU GETSTATUS read-only query.
+- Recovery interface and endpoint metadata inspection.
+- Recovery interface claim/release check without bulk transfers.
+- Fixed read-only iBoot build-version query.
+- CPID/BDID extraction with privacy filtering.
+- Verified recognition for CPID 0x8010 + BDID 0x08 only.
 
-## Safety and limitations
+## Important limitations
 
-This remains a small Android-native read-only protocol investigation, not a complete upstream libirecovery port. It does not upload files, boot Linux, write environment variables, reboot, restore, flash, repartition, or modify the boot chain. Each query runs only when the user taps its button.
+This release does **not** boot Linux, install an operating system, upload a boot payload, modify iBoot, change the boot chain, repartition, restore, flash or reboot the iPhone. It does not claim that an arbitrary ISO can run on the iPhone.
 
-An arbitrary PC ISO cannot be natively booted on iPhone 7. Native boot requires an image adapted for iPhone 7's ARM64/A10 hardware and boot chain.
+A normal PC ISO (typically x86/x64) cannot be natively booted on the iPhone 7. The target needs a purpose-built ARM64 image and hardware-specific kernel/device-tree support. The recognized board identity is only the first hardware fact, not proof that a Linux boot path exists.
+
+All device communication remains read-only. Do not use the app to experiment with firmware or boot-chain modifications.
